@@ -43,12 +43,12 @@ Tracks implementation milestones and verification checkpoints against [SPEC.md](
 
 ---
 
-## Milestone 2 — Healthcheck Daemon & Mission Control Fleet Console
+## Milestone 2 — One-Shot Boot Verifier & Mission Control Fleet Console
 
-- [ ] Build `qguard-healthd` on QNX (structured boot health checks: `/system` mount, `/data` rw, `io-sock`, critical processes -> pet WDT during checks -> commit + disarm on pass)
+- [x] Build one-shot deterministic C boot verifier (`qnx/verify/qguard_verify.c` -> `qguard-verify`) replacing a resident health daemon: validates `/system` mount & Ed25519 pubkey, `/data` rw `fsync()`, `io-sock`/`vtnet0` IPv4 lease, native `/dev/ota/status` IPC, local HTTP `/health`, and sorted timeout-bounded `/system/etc/qguard/checks.d/` hooks -> commits via `/dev/ota/ctl` (strictly persisting `QGUARD_META` before disarming `i6300esb`) and exits cleanly (zero idle daemon footprint; verified live in QEMU Tests 1–10 including failing-hook WDT rollback)
 - [ ] Build real-time Mission Control Web Console (`host/console/`):
   - Live Slot A/B status, ping-pong Copy 0/1 sequence/CRC inspector, hardware WDT state
-  - One-click signed update push (healthy v2.0, tampered bundle, hanging kernel)
+  - One-click signed update push (healthy v2.0, tampered bundle, hanging kernel, failing app check)
   - Live **Pull Power Plug** (`kill -9` QEMU mid-flash) fault-injection trigger + instant recovery view
 
 ---

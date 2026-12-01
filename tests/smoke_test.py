@@ -12,6 +12,7 @@ Tests against real QEMU + OVMF UEFI + Intel i6300esb PCI hardware watchdog + Vir
   Test 7: Live full-OS A->B OTA over TCP (39 MiB IFS+ROOT v2.0.0) -> sysmgr_reboot -> commit -> downgrade reject (409)
   Test 8: Live TCP OTA of signed hanging kernel -> sysmgr_reboot -> real i6300esb WDT reset -> rollback to Slot A
   Test 9: Real mid-flash SIGKILL power-cut survival (partial IFS_B overwrite -> clean Slot A recovery)
+  Test 10: Live TCP OTA of full-boot OS with failing checks.d/ hook -> qguard-verify vetoes commit -> WDT rollback to Slot A
 """
 
 import hashlib
@@ -274,6 +275,13 @@ def test_1_healthy_slot_a() -> None:
             "VERSION=1.0.0",
             "inet 10.0.2.15",
             "[qguardd] Listening on 0.0.0.0:8080",
+            "[qguard-verify] CHECK system_mount: PASS",
+            "[qguard-verify] CHECK data_rw: PASS",
+            "[qguard-verify] CHECK net_iface: PASS",
+            "[qguard-verify] CHECK ota_resmgr: PASS",
+            "[qguard-verify] CHECK ota_http: PASS",
+            "[qguard-verify] CHECK hook:10-core-devs: PASS",
+            "[qguard-verify] ALL CHECKS PASSED -> Slot A CONFIRMED",
             "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
         ],
         timeout_sec=35.0,
@@ -348,7 +356,8 @@ def test_3_healthy_slot_b_trial_commit() -> None:
             "VERSION=2.0.0",
             "inet 10.0.2.15",
             "[qguardd] Listening on 0.0.0.0:8080",
-            "COMMITTED Slot B",
+            "[qguard-verify] CHECK hook:10-core-devs: PASS",
+            "[qguard-verify] ALL CHECKS PASSED -> COMMITTED Slot B",
             "[QNX-SLOT-B] HEALTHY BOOT COMPLETE",
         ],
         timeout_sec=35.0,
@@ -430,14 +439,31 @@ def test_5_host_guest_networking_and_dev_ota() -> None:
         proc.stdin.write(b"ping -c 1 10.0.2.2\n")
         proc.stdin.flush()
         out2 = wait_markers(proc, ["64 bytes from 10.0.2.2", "1 packets transmitted, 1 packets received"], timeout_sec=10.0)
-        print(f"  Verified HTTP 200/404/405 over TCP 127.0.0.1:{p}, native QNX /dev/ota/status JSON, and ping -> 10.0.2.2!")
-        return out1 + out2
+
+        # 4. Verify zero resident healthcheck daemon (qguard-verify exited cleanly; qguardd running)
+        # Split the sentinel string in the command so serial TTY echo does not trigger early match.
+        proc.stdin.write(b"pidin -F '%n'; echo __PIDIN_\"END\"__\n")
+        proc.stdin.flush()
+        out3 = wait_markers(proc, ["__PIDIN_END__"], timeout_sec=10.0)
+        pidin_body = out3.split("__PIDIN_END__")[0]
+        assert "qguardd" in pidin_body, f"Expected qguardd in pidin output:\n{pidin_body}"
+        assert "qguard-verify" not in pidin_body, f"qguard-verify should have exited (one-shot), found in:\n{pidin_body}"
+
+        print(f"  Verified HTTP 200/404/405 over TCP 127.0.0.1:{p}, native QNX /dev/ota/status JSON, ping -> 10.0.2.2, and zero resident verifier daemon!")
+        return out1 + out2 + out3
 
     log = run_qemu_until(
         disk,
         markers=[
             "inet 10.0.2.15",
             "[qguardd] Listening on 0.0.0.0:8080",
+            "[qguard-verify] CHECK system_mount: PASS",
+            "[qguard-verify] CHECK data_rw: PASS",
+            "[qguard-verify] CHECK net_iface: PASS",
+            "[qguard-verify] CHECK ota_resmgr: PASS",
+            "[qguard-verify] CHECK ota_http: PASS",
+            "[qguard-verify] CHECK hook:10-core-devs: PASS",
+            "[qguard-verify] ALL CHECKS PASSED -> Slot A CONFIRMED",
             "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
         ],
         timeout_sec=35.0,
@@ -705,6 +731,63 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
     print("  PASS: Mid-flash SIGKILL power-cut survived with zero corruption to active Slot A!")
 
 
+def test_10_live_ota_healthcheck_fail_wdt_rollback() -> None:
+    print("\n=== TEST 10: Live TCP OTA of Full-Boot OS with Failing checks.d/ Hook -> Veto Commit -> WDT Rollback ===")
+    disk = os.path.join(BUILD, "test10-badcheck.img")
+    shutil.copyfile(os.path.join(BUILD, "qguard-disk-ota.img"), disk)
+    port = alloc_free_port()
+
+    with open(os.path.join(BUILD, "update-v2-badcheck.qgb"), "rb") as f:
+        badcheck_bundle = f.read()
+
+    proc, vars_copy = spawn_qemu(disk, hostfwd_port=port)
+    try:
+        t0 = time.monotonic()
+        log = wait_markers(
+            proc,
+            ["[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            timeout_sec=35.0,
+        )
+
+        c_up, up_body = http_request(port, "/update?reboot=1", method="POST", data=badcheck_bundle, timeout=60.0)
+        assert c_up == 200 and up_body["staged_slot"] == "B" and up_body["version"] == "2.0.0-badcheck", (c_up, up_body)
+        print(f"  Streamed {len(badcheck_bundle)} bytes (v2.0.0-badcheck) -> staged Slot B; rebooting into trial...")
+
+        # Candidate Slot B boots full QNX OS + io-sock + qguardd, passes core checks,
+        # then checks.d/50-app-selftest fails -> qguard-verify vetoes commit -> WDT resets -> Slot A!
+        log = wait_markers(
+            proc,
+            [
+                "STATE=TRIAL -> booting Slot B",
+                "Armed i6300esb hardware watchdog (8s) BEFORE QNX chainload",
+                "VERSION=2.0.0-badcheck",
+                "[qguard-verify] CHECK ota_http: PASS",
+                "[qguard-verify] CHECK hook:10-core-devs: PASS",
+                "[qguard-verify] CHECK hook:50-app-selftest: FAIL (exit=1)",
+                "[qguard-verify] VERIFICATION FAILED -> Slot B NOT committed",
+                "PREVIOUS BOOT TRIGGERED WDT RESET!",
+                "TRIAL EXHAUSTED -> AUTOMATIC ROLLBACK TO SLOT A (rollback_count=1)",
+                "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+            ],
+            timeout_sec=55.0,
+            prior_text=log,
+        )
+
+        # Ensure broken candidate NEVER printed HEALTHY BOOT COMPLETE
+        assert "[QNX-SLOT-B] HEALTHY BOOT COMPLETE" not in log, "Failing Slot B must never reach HEALTHY BOOT COMPLETE!"
+
+        c_after, st_after = http_request(port, "/status")
+        assert c_after == 200 and st_after["running_slot"] == "A" and st_after["version"] == "1.0.0", st_after
+        assert st_after["meta"]["rollback_count"] == 1 and st_after["meta"]["state"] == "CONFIRMED", st_after
+        assert st_after["meta"]["min_epoch"] == 1 and st_after["watchdog"]["enabled"] is False, st_after
+        print(f"  PASS in {time.monotonic() - t0:.1f}s! Failing app healthcheck vetoed Slot B -> WDT reset -> Slot A v1.0.0 live!")
+
+        with open(os.path.join(BUILD, "test10.log"), "w") as f:
+            f.write(log)
+    finally:
+        stop_qemu(proc, vars_copy)
+
+
 def main() -> int:
     try:
         test_1_healthy_slot_a()
@@ -716,7 +799,8 @@ def main() -> int:
         test_7_live_ota_a_to_b_and_downgrade_rejection()
         test_8_live_ota_hanging_kernel_wdt_rollback()
         test_9_mid_flash_sigkill_power_cut_recovery()
-        print("\nALL 9 LIVE QEMU VERIFICATION TESTS PASSED!")
+        test_10_live_ota_healthcheck_fail_wdt_rollback()
+        print("\nALL 10 LIVE QEMU VERIFICATION TESTS PASSED!")
         return 0
     except Exception as exc:
         print(f"\nTEST FAILED: {exc}", file=sys.stderr)

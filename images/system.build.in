@@ -8,6 +8,8 @@
 [search=${QNX_TARGET}/x86_64:${QNX_TARGET}:build]
 
 [type=dir dperms=0755] etc
+[type=dir dperms=0755] etc/qguard
+[type=dir dperms=0755] etc/qguard/checks.d
 [type=dir dperms=0755] bin
 [type=dir dperms=0755] sbin
 [type=dir dperms=0755] lib
@@ -31,6 +33,7 @@ nohook lookup-hostname
 }
 
 [perms=0755] etc/dhcpcd-hook.sh=images/dhcpcd_hook.sh
+[perms=0755] etc/qguard/checks.d/10-core-devs=images/check_core_devs.sh
 
 # Entropy & networking daemons + utilities
 [perms=0755] sbin/random=usr/sbin/random
@@ -41,8 +44,9 @@ nohook lookup-hostname
 [perms=0755] sbin/route=sbin/route
 [perms=0755] sbin/ping=sbin/ping
 
-# QGuard OTA & telemetry daemon (/dev/ota + HTTP :8080)
+# QGuard OTA resource manager (/dev/ota + HTTP :8080) & one-shot boot verifier
 [perms=0755] sbin/qguardd=qguardd
+[perms=0755] sbin/qguard-verify=qguard-verify
 
 # Shared libraries (networking + OpenSSL 3 / qcrypto)
 lib/libsocket.so.4=lib/libsocket.so.4

@@ -184,15 +184,12 @@ int main(int argc, char **argv)
             return 1;
         }
 
-        /* Pet and disarm hardware watchdog when committing a healthy slot */
+        /* Pet WDT first, persist QGUARD_META commit, then disarm WDT strictly after fsync */
         const qguard_wdt_ops_t *ops = NULL;
         qguard_wdt_t *w = NULL;
-        if (qguard_wdt_open_default(&ops, &w) == 0) {
-            ops->pet(w);
-            if (ops->disarm(w) != 0) {
-                fprintf(stderr, "[qguard-wdt] WARNING: watchdog disarm failed: %s\n", strerror(errno));
-            }
-            ops->close(w);
+        int wdt_open = (qguard_wdt_open_default(&ops, &w) == 0);
+        if (wdt_open) {
+            (void)ops->pet(w);
         }
 
         qguard_meta_t out;
@@ -200,9 +197,23 @@ int main(int argc, char **argv)
         int changed = 0;
         if (qguard_meta_io_commit(fd, meta_off, (uint8_t)slot, &out, &written_copy, &changed) != 0) {
             fprintf(stderr, "[qguard-wdt] Commit failed: %s\n", strerror(errno));
+            if (wdt_open) ops->close(w);
             close(fd);
             return 1;
         }
+        close(fd);
+
+        if (!wdt_open) {
+            fprintf(stderr, "[qguard-wdt] Commit persisted, but watchdog unavailable to disarm\n");
+            return 1;
+        }
+        if (ops->disarm(w) != 0) {
+            fprintf(stderr, "[qguard-wdt] Commit persisted, but watchdog disarm failed: %s\n", strerror(errno));
+            ops->close(w);
+            return 1;
+        }
+        ops->close(w);
+
         if (changed) {
             printf("[qguard-wdt] COMMITTED Slot %c -> wrote ping-pong copy[%d] seq=%llu (WDT disarmed)\n",
                    qguard_slot_char((uint8_t)slot), written_copy, (unsigned long long)out.seq);
@@ -210,7 +221,6 @@ int main(int argc, char **argv)
             printf("[qguard-wdt] Slot %c already CONFIRMED (seq=%llu, WDT disarmed)\n",
                    qguard_slot_char((uint8_t)slot), (unsigned long long)out.seq);
         }
-        close(fd);
         return 0;
     }
 

@@ -32,7 +32,7 @@ QGuard strictly separates **platform-independent QNX OTA logic (~80%)** from **h
 │ QNX Neutrino 8.0 Target (Platform-Independent Core)                     │
 │  - /dev/ota Resource Manager (qguardd): Ed25519 + SHA-256 verify,       │
 │    streaming inactive-slot flasher, state transitions, JSON status API  │
-│  - Boot Healthcheck Daemon & CLI (qguard-healthd / qguard-wdt)          │
+│  - One-Shot Boot Verifier & CLI (qguard-verify / qguard-wdt)            │
 │  - Pluggable Watchdog HAL (qguard_wdt_ops_t -> i6300esb reference)      │
 │  - Ping-Pong Metadata Library (libqguardmeta -> raw GPT QGUARD_META)    │
 │  - Optional Mender v3 Update Module adapter (qguard-mender-module)      │
@@ -72,7 +72,7 @@ QGuard strictly separates **platform-independent QNX OTA logic (~80%)** from **h
 │   ├── libmeta/                # Shared raw GPT + ping-pong metadata library (host & QNX)
 │   ├── wdt/                    # Hardware watchdog drivers (i6300esb) & qguard-wdt CLI
 │   ├── agent/                  # QNX /dev/ota resource manager, Ed25519 verify, streaming flasher
-│   ├── healthd/                # Boot verification daemon & WDT petter/committer
+│   ├── verify/                 # One-shot deterministic boot verifier (qguard-verify -> commits & exits)
 │   └── mender/                 # Drop-in Mender v3 Update Module adapter
 ├── images/                     # Unified QNX 8.0 UEFI IFS, /system & /data buildfiles, init scripts & fault image
 ├── host/
@@ -99,13 +99,15 @@ All partitions are 1 MiB aligned on a standard GPT disk (512-byte sectors) with 
 | `QGUARD_META` | `51475244-4D45-5441-0000-000000000001` | 1 MiB | Raw ping-pong A/B state (Copy 0 @ `0x0000`, Copy 1 @ `0x1000`) |
 | `IFS_A` | `51475244-4946-5341-0000-000000000001` | 16 MiB | Raw Slot A QNX 8.0 early-boot UEFI IFS (microkernel, PCI, storage, `qguard-wdt`) |
 | `IFS_B` | `51475244-4946-5342-0000-000000000002` | 16 MiB | Raw Slot B QNX 8.0 early-boot UEFI IFS |
-| `ROOT_A` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Slot A `/system` rootfs (`io-sock`, VirtIO NIC, `dhcpcd`, `random`, OpenSSL 3, `qguardd`) |
+| `ROOT_A` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Slot A `/system` rootfs (`io-sock`, VirtIO NIC, `dhcpcd`, `random`, OpenSSL 3, `qguardd`, `qguard-verify`) |
 | `ROOT_B` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Slot B `/system` rootfs (updated atomically alongside `IFS_B`) |
 | `DATA` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Persistent `/data` (`/var`, `/tmp`, random seed, DHCP leases) shared across updates |
 
 **Design invariant — Zero FAT32 ESP Writes During OTA:** Placing `IFS_A` and `IFS_B` in raw GPT partitions loaded via `EFI_BLOCK_IO_PROTOCOL` + `LoadImage(SourceBuffer)` ensures the OTA agent **never mounts or modifies the FAT32 ESP**. `BOOTX64.EFI` stays untouched on a read-only ESP, eliminating the FAT32 dirty-table power-loss vector entirely.
 
 **Design invariant — Slot-Agnostic OS Images & Signed `.qgb` Bundles (`include/qguard_bundle.h`):** OS images contain zero hardcoded slot or partition indices (`slot_init.sh` queries `QGUARD_META` at boot and resolves `ROOT_A`/`ROOT_B`/`DATA` by GPT Unique GUID), so a single Ed25519-signed `.qgb` bundle (`256`-byte packed header: `192`-byte signed metadata + `64`-byte Ed25519 signature, followed by raw `IFS` and optional `ROOT` payloads) upgrades either `A -> B` or `B -> A`. `qguardd` verifies the Ed25519 signature and monotonic anti-downgrade epoch from the initial 256 bytes **before** writing any disk sector, streams payloads directly to the inactive raw GPT partitions with streaming SHA-256 + `fsync()`, and exposes native QNX `/dev/ota/status`, `/dev/ota/ctl`, and HTTP `:8080` (`GET /status`, `GET /health`, `POST /update`, `POST /reboot`).
+
+**Design invariant — Deterministic One-Shot Boot Verification (Zero Idle Health Daemon):** Rather than leaving a background healthcheck polling daemon resident on a real-time OS, `slot_init.sh` invokes `qguard-verify` once per boot. `qguard-verify` deterministically validates `/system` mount & Ed25519 trust anchor, `/data` read-write `fsync()`, `io-sock` IPv4 lease, native `/dev/ota/status` IPC, local HTTP `/health`, and sorted timeout-bounded drop-in hooks in `/system/etc/qguard/checks.d/` (petting the WDT via `/dev/ota/ctl` strictly on forward progress). Only when all checks pass does it write `commit` to `/dev/ota/ctl` (which persists `QGUARD_META` via `fsync()` **before** disarming `i6300esb`) and exit cleanly; any failure or hook timeout leaves the WDT armed to force automatic UEFI rollback.
 
 ---
 

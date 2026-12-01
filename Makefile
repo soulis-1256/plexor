@@ -17,15 +17,16 @@ WDT_SRCS     := $(WDT_HAL_SRCS) qnx/wdt/qguard_wdt_cli.c
 WDT_HDRS     := include/qguard_wdt_hal.h
 AGENT_SRCS   := qnx/agent/qguard_ota.c qnx/agent/qguard_status.c qnx/agent/qguard_resmgr.c qnx/agent/qguardd.c
 AGENT_HDRS   := qnx/agent/qguard_ota.h qnx/agent/qguard_status.h qnx/agent/qguard_resmgr.h
+VERIFY_SRCS  := qnx/verify/qguard_verify.c
 
-.PHONY: all clean image shell uefi tools dev-keys qnx-wdt qnx-agent ifs bundles \
+.PHONY: all clean image shell uefi tools dev-keys qnx-wdt qnx-agent qnx-verify ifs bundles \
         disk-hang disk-good disk-ota run-hang run-good run-ota smoke
 
 ifneq ($(QGUARD_IN_DOCKER),1)
 
 # --- Host-side entrypoints (automatically dispatched into Docker) ---
 
-all uefi tools dev-keys qnx-wdt qnx-agent ifs bundles disk-hang disk-good disk-ota run-hang run-good run-ota smoke:
+all uefi tools dev-keys qnx-wdt qnx-agent qnx-verify ifs bundles disk-hang disk-good disk-ota run-hang run-good run-ota smoke:
 	@./tools/docker-dev.sh "make $@"
 
 image:
@@ -90,6 +91,13 @@ $(BUILD)/qguardd: $(AGENT_SRCS) $(AGENT_HDRS) $(CRYPTO_SRCS) $(BUNDLE_HDRS) \
 	    $(AGENT_SRCS) $(CRYPTO_SRCS) $(WDT_HAL_SRCS) $(LIBMETA_SRCS) \
 	    -lcrypto -lsocket -lpci -o $@
 
+# 3c. QNX 8.0 one-shot deterministic boot verifier (exits cleanly after commit & WDT disarm)
+qnx-verify: $(BUILD)/qguard-verify
+$(BUILD)/qguard-verify: $(VERIFY_SRCS) | $(BUILD)
+	source $(QNX_ENV) && \
+	qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 \
+	    $(VERIFY_SRCS) -lsocket -o $@
+
 # 4. Slot-agnostic QNX 8.0 UEFI IFS images (v1.0.0 baseline, v2.0.0 release, fault hang)
 ifs: $(BUILD)/OS_V1.EFI $(BUILD)/OS_V2.EFI $(BUILD)/SLOT_B_HANG.EFI
 
@@ -119,7 +127,7 @@ $(BUILD)/esp.img: $(BUILD)/BOOTX64.EFI | $(BUILD)
 	mmd -i $@ ::/EFI ::/EFI/BOOT
 	mcopy -i $@ $(BUILD)/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 
-# 6. Slot-agnostic QNX6 /system rootfs (io-sock, VirtIO NIC, DHCP, OpenSSL 3, qguardd) + persistent DATA
+# 6. Slot-agnostic QNX6 /system rootfs (io-sock, VirtIO NIC, DHCP, OpenSSL 3, qguardd, qguard-verify) + DATA
 $(BUILD)/root_v1.build: images/system.build.in | $(BUILD)
 	sed -e 's/@VERSION@/1.0.0/g' -e 's/@BUILD@/healthy-baseline/g' \
 	    images/system.build.in > $@
@@ -128,17 +136,30 @@ $(BUILD)/root_v2.build: images/system.build.in | $(BUILD)
 	sed -e 's/@VERSION@/2.0.0/g' -e 's/@BUILD@/candidate-release/g' \
 	    images/system.build.in > $@
 
-$(BUILD)/root_v1.img: $(BUILD)/root_v1.build images/dhcpcd_hook.sh $(BUILD)/qguardd $(BUILD)/dev-keys/pub.pem | $(BUILD)
+$(BUILD)/root_v2_badcheck.build: images/system.build.in | $(BUILD)
+	sed -e 's/@VERSION@/2.0.0-badcheck/g' -e 's/@BUILD@/fault-selftest-fail/g' \
+	    images/system.build.in > $@
+	printf '\n# Fault-injection verification hook (vetoes trial boot -> WDT rollback)\n[perms=0755] etc/qguard/checks.d/50-app-selftest=images/check_fail_selftest.sh\n' >> $@
+
+$(BUILD)/root_v1.img: $(BUILD)/root_v1.build images/dhcpcd_hook.sh images/check_core_devs.sh \
+                      $(BUILD)/qguardd $(BUILD)/qguard-verify $(BUILD)/dev-keys/pub.pem | $(BUILD)
 	source $(QNX_ENV) && mkqnx6fsimg -n $(BUILD)/root_v1.build $@
 
-$(BUILD)/root_v2.img: $(BUILD)/root_v2.build images/dhcpcd_hook.sh $(BUILD)/qguardd $(BUILD)/dev-keys/pub.pem | $(BUILD)
+$(BUILD)/root_v2.img: $(BUILD)/root_v2.build images/dhcpcd_hook.sh images/check_core_devs.sh \
+                      $(BUILD)/qguardd $(BUILD)/qguard-verify $(BUILD)/dev-keys/pub.pem | $(BUILD)
 	source $(QNX_ENV) && mkqnx6fsimg -n $(BUILD)/root_v2.build $@
+
+$(BUILD)/root_v2_badcheck.img: $(BUILD)/root_v2_badcheck.build images/dhcpcd_hook.sh \
+                               images/check_core_devs.sh images/check_fail_selftest.sh \
+                               $(BUILD)/qguardd $(BUILD)/qguard-verify $(BUILD)/dev-keys/pub.pem | $(BUILD)
+	source $(QNX_ENV) && mkqnx6fsimg -n $(BUILD)/root_v2_badcheck.build $@
 
 $(BUILD)/data.img: images/data.build | $(BUILD)
 	source $(QNX_ENV) && mkqnx6fsimg -n images/data.build $@
 
 # 7. Signed full-OS .qgb update bundles (Ed25519 + SHA-256)
-bundles: $(BUILD)/update-v2.0.0.qgb $(BUILD)/update-v2-hang.qgb $(BUILD)/update-v1-downgrade.qgb
+bundles: $(BUILD)/update-v2.0.0.qgb $(BUILD)/update-v2-hang.qgb \
+         $(BUILD)/update-v2-badcheck.qgb $(BUILD)/update-v1-downgrade.qgb
 
 $(BUILD)/update-v2.0.0.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/OS_V2.EFI $(BUILD)/root_v2.img
 	$(BUILD)/qguard-bundle sign --priv $(BUILD)/dev-keys/priv.pem \
@@ -150,6 +171,12 @@ $(BUILD)/update-v2-hang.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $
 	$(BUILD)/qguard-bundle sign --priv $(BUILD)/dev-keys/priv.pem \
 	    --version 2.0.0-hang --epoch 2 --tries 1 --wdt 6 \
 	    --ifs $(BUILD)/SLOT_B_HANG.EFI --out $@
+	$(BUILD)/qguard-bundle verify --pub $(BUILD)/dev-keys/pub.pem $@
+
+$(BUILD)/update-v2-badcheck.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/OS_V2.EFI $(BUILD)/root_v2_badcheck.img
+	$(BUILD)/qguard-bundle sign --priv $(BUILD)/dev-keys/priv.pem \
+	    --version 2.0.0-badcheck --epoch 2 --tries 1 --wdt 8 \
+	    --ifs $(BUILD)/OS_V2.EFI --root $(BUILD)/root_v2_badcheck.img --out $@
 	$(BUILD)/qguard-bundle verify --pub $(BUILD)/dev-keys/pub.pem $@
 
 $(BUILD)/update-v1-downgrade.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/OS_V1.EFI $(BUILD)/root_v1.img

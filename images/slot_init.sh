@@ -42,12 +42,12 @@ dhcpcd -4 -A -L -t 10 -w -f /system/etc/dhcpcd.conf -c /system/etc/dhcpcd-hook.s
 echo "[QNX-SLOT-${SLOT}] Network interface vtnet0 configured:"
 ifconfig vtnet0
 
-# Start QGuard OTA daemon (/dev/ota/* resource manager + HTTP :8080; binds BEFORE daemonizing)
+# Start QGuard OTA resource manager (/dev/ota/* + HTTP :8080; binds BEFORE daemonizing)
 qguardd -b -s "${SLOT}" -p 8080 -k /system/etc/qguard_pub.pem
 waitfor /dev/ota/status 5
 
-qguard-wdt status
-qguard-wdt commit "${SLOT}"
+# Run one-shot deterministic boot verifier (exits cleanly after commit & WDT disarm)
+qguard-verify -s "${SLOT}"
 qguard-wdt status
 
 echo "[QNX-SLOT-${SLOT}] HEALTHY BOOT COMPLETE"

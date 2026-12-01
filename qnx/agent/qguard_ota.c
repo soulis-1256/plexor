@@ -385,17 +385,18 @@ int qguard_ota_commit_running(qguard_ota_ctx_t *ctx)
     }
     pthread_mutex_lock(&ctx->lock);
 
+    /* Pet WDT first to guarantee a fresh timeout window for the metadata fsync */
     const qguard_wdt_ops_t *ops = NULL;
     qguard_wdt_t *w = NULL;
-    if (qguard_wdt_open_default(&ops, &w) == 0) {
+    int wdt_open = (qguard_wdt_open_default(&ops, &w) == 0);
+    if (wdt_open) {
         (void)ops->pet(w);
-        (void)ops->disarm(w);
-        ops->close(w);
     }
 
     int fd = open(ctx->disk_dev, O_RDWR);
     if (fd < 0) {
         int saved = errno;
+        if (wdt_open) ops->close(w);
         pthread_mutex_unlock(&ctx->lock);
         errno = saved;
         return -1;
@@ -408,6 +409,21 @@ int qguard_ota_commit_running(qguard_ota_ctx_t *ctx)
     }
     int saved = errno;
     close(fd);
+
+    /* Disarm hardware WDT strictly AFTER QGUARD_META commit is persisted to disk */
+    if (rc == 0) {
+        if (!wdt_open) {
+            saved = ENODEV;
+            rc = -1;
+        } else if (ops->disarm(w) != 0) {
+            saved = errno ? errno : EIO;
+            rc = -1;
+        }
+    }
+    if (wdt_open) {
+        ops->close(w);
+    }
+
     pthread_mutex_unlock(&ctx->lock);
     errno = saved;
     return rc;
