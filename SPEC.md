@@ -2,7 +2,7 @@
 
 **System:** QGuard — Power-Cut & Crash-Resilient A/B OS OTA Engine for QNX Neutrino 8.0
 **Reference Platform:** x86_64 UEFI + GPT + Intel 6300ESB PCI Hardware Watchdog (QEMU Q35 + OVMF & x86_64 UEFI hardware)
-**License:** MIT (clean-room C11)
+**License:** Apache-2.0 (clean-room C11)
 
 ---
 
