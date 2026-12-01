@@ -1,6 +1,8 @@
-# Minimal QNX 8.0 x86_64 UEFI IFS — Slot A (Healthy v1.0)
-# Mounts GPT Partition 3 (ROOT_A -> /dev/hd0.qnx6.2) on /system
-# and GPT Partition 5 (DATA   -> /dev/hd0.qnx6.4) on /data.
+# Unified QNX 8.0 x86_64 UEFI IFS Template — Slot @SLOT@ (v@VERSION@)
+#
+# Instantiated by Makefile into build/slot_a.build and build/slot_b_good.build.
+# Uses qguard-wdt part <ROLE> to resolve ROOT_A/ROOT_B and DATA dynamically via
+# GPT Unique Partition GUIDs (zero hardcoded partition indices).
 
 [search=${QNX_TARGET}/x86_64:${QNX_TARGET}/x86_64/boot/sys:build]
 [image=64m]
@@ -15,12 +17,15 @@
     slogger2
     waitfor /dev/slog 5
 
+    pipe
+    waitfor /dev/pipe 5
+
     devc-ser8250 -u1 0x3f8,4 -b 115200
     waitfor /dev/ser1 5
     reopen /dev/ser1
 
     display_msg "========================================================"
-    display_msg "[QNX-SLOT-A] Booting QNX Neutrino 8.0 (Slot A - Healthy)"
+    display_msg "[QNX-SLOT-@SLOT@] Booting QNX Neutrino 8.0 (Slot @SLOT@ - v@VERSION@)"
     display_msg "========================================================"
 
     pci-server --aspace-enable --config=/proc/boot/pci_server.cfg
@@ -29,28 +34,13 @@
     devb-ahci blk cache=16M,auto=partition
     waitfor /dev/hd0 8
 
-    # Show discovered primary disk device
-    ls -l /dev/hd0
-
-    # Mount ROOT_A (3rd GPT partition -> /dev/hd0.qnx6.2) and DATA (5th -> /dev/hd0.qnx6.4)
-    waitfor /dev/hd0.qnx6.2 5
-    mount -t qnx6 /dev/hd0.qnx6.2 /system
-    waitfor /dev/hd0.qnx6.4 5
-    mount -t qnx6 /dev/hd0.qnx6.4 /data
-
-    display_msg "[QNX-SLOT-A] Mounted ROOT_A on /system:"
-    cat /system/etc/slot-release
-
-    # Inspect hardware watchdog & QGuard metadata, commit Slot A if healthy
-    qguard-wdt status
-    qguard-wdt commit A
-    qguard-wdt status
-
-    display_msg "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"
-    uname -a
+    # Run POSIX ksh init script so mount failures abort BEFORE committing slot
+    /bin/sh /proc/boot/slot-init.sh @SLOT@ @ROOT_ROLE@
 
     [+session] ksh -i &
 }
+
+[perms=0755] slot-init.sh=images/slot_init.sh
 
 [type=link] /bin/sh=/proc/boot/ksh
 [type=link] /usr/lib/ldqnx-64.so.2=/proc/boot/ldqnx-64.so.2
@@ -80,7 +70,7 @@ libpci.so.3.0=lib/libpci.so.3.0
 libpci_hw_common.so.3.0=lib/libpci_hw_common.so.3.0
 [type=link] libpci_hw_common.so=libpci_hw_common.so.3.0
 
-# PCI server modules
+# PCI server modules (pci_cap-0x05.so required for Q35 AHCI PCIe MSI)
 pci_hw-Intel_x86.so=lib/dll/pci/pci_hw-Intel_x86.so
 pci_slog2.so=lib/dll/pci/pci_slog2.so
 pci_strings.so=lib/dll/pci/pci_strings.so
@@ -103,6 +93,7 @@ PCI_HW_MODULE=pci_hw-Intel_x86.so
 # Core binaries
 slogger2=bin/slogger2
 slog2info=bin/slog2info
+pipe=sbin/pipe
 devc-ser8250=sbin/devc-ser8250
 pci-server=sbin/pci-server
 devb-ahci=sbin/devb-ahci
@@ -121,5 +112,5 @@ toybox=usr/bin/toybox
 [type=link] uname=toybox
 [type=link] dd=toybox
 
-# QGuard target watchdog + metadata CLI
+# QGuard target watchdog + GPT/metadata CLI
 qguard-wdt=qguard-wdt

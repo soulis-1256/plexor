@@ -1,7 +1,7 @@
 /*
  * efi_min.h - Minimal, exact UEFI 2.x x86_64 ABI definitions for freestanding clang/lld-link
  *
- * Avoids any dependency on gnu-efi or EDK2 headers.
+ * Zero dependency on gnu-efi or EDK2 headers.
  * All UEFI calling conventions use MS x64 ABI (default for --target=x86_64-unknown-windows).
  */
 
@@ -35,9 +35,11 @@ typedef UINTN    EFI_STATUS;
 #define EFI_LOAD_ERROR         (EFI_ERROR_BIT | 1ULL)
 #define EFI_INVALID_PARAMETER  (EFI_ERROR_BIT | 2ULL)
 #define EFI_UNSUPPORTED        (EFI_ERROR_BIT | 3ULL)
-#define EFI_BUFFER_TOO_SMALL   (EFI_ERROR_BIT | 5ULL)
+#define EFI_OUT_OF_RESOURCES   (EFI_ERROR_BIT | 9ULL)
 #define EFI_NOT_FOUND          (EFI_ERROR_BIT | 14ULL)
 #define EFI_ERROR(s)           (((s) & EFI_ERROR_BIT) != 0)
+
+#define EFI_PAGE_SIZE          4096ULL
 
 typedef struct {
     UINT32 Data1;
@@ -82,9 +84,7 @@ typedef struct __attribute__((packed)) {
 
 #define MEDIA_DEVICE_PATH          0x04u
 #define MEDIA_HARDDRIVE_DP         0x01u
-#define MEDIA_FILEPATH_DP          0x04u
 #define END_DEVICE_PATH_TYPE       0x7Fu
-#define END_ENTIRE_DP_SUBTYPE      0xFFu
 
 typedef struct __attribute__((packed)) {
     EFI_DEVICE_PATH_PROTOCOL Header;
@@ -97,6 +97,12 @@ typedef struct __attribute__((packed)) {
 } HARDDRIVE_DEVICE_PATH;
 
 /* Memory Allocation */
+typedef enum {
+    AllocateAnyPages   = 0,
+    AllocateMaxAddress = 1,
+    AllocateAddress    = 2
+} EFI_ALLOCATE_TYPE;
+
 typedef enum {
     EfiReservedMemoryType = 0,
     EfiLoaderCode         = 1,
@@ -142,7 +148,14 @@ typedef struct {
     EFI_RESET_SYSTEM ResetSystem;
 } EFI_RUNTIME_SERVICES;
 
-/* Boot Services (exact UEFI 2.x vtable layout!) */
+/* Boot Services (exact UEFI 2.x vtable layout) */
+typedef EFI_STATUS (EFIAPI *EFI_ALLOCATE_PAGES)(
+    EFI_ALLOCATE_TYPE     Type,
+    EFI_MEMORY_TYPE       MemoryType,
+    UINTN                 Pages,
+    EFI_PHYSICAL_ADDRESS *Memory
+);
+typedef EFI_STATUS (EFIAPI *EFI_FREE_PAGES)(EFI_PHYSICAL_ADDRESS Memory, UINTN Pages);
 typedef EFI_STATUS (EFIAPI *EFI_ALLOCATE_POOL)(EFI_MEMORY_TYPE PoolType, UINTN Size, void **Buffer);
 typedef EFI_STATUS (EFIAPI *EFI_FREE_POOL)(void *Buffer);
 typedef EFI_STATUS (EFIAPI *EFI_HANDLE_PROTOCOL)(EFI_HANDLE Handle, EFI_GUID *Protocol, void **Interface);
@@ -174,8 +187,8 @@ typedef struct {
     void                    *RaiseTPL;
     void                    *RestoreTPL;
     /* Memory Services (5) */
-    void                    *AllocatePages;
-    void                    *FreePages;
+    EFI_ALLOCATE_PAGES       AllocatePages;
+    EFI_FREE_PAGES           FreePages;
     void                    *GetMemoryMap;
     EFI_ALLOCATE_POOL        AllocatePool;
     EFI_FREE_POOL            FreePool;
@@ -236,23 +249,6 @@ typedef struct {
     EFI_BOOT_SERVICES               *BootServices;
 } EFI_SYSTEM_TABLE;
 
-/* Loaded Image Protocol */
-typedef struct {
-    UINT32                    Revision;
-    EFI_HANDLE                ParentHandle;
-    EFI_SYSTEM_TABLE         *SystemTable;
-    EFI_HANDLE                DeviceHandle;
-    EFI_DEVICE_PATH_PROTOCOL *FilePath;
-    void                     *Reserved;
-    UINT32                    LoadOptionsSize;
-    void                     *LoadOptions;
-    void                     *ImageBase;
-    UINT64                    ImageSize;
-    EFI_MEMORY_TYPE           ImageCodeType;
-    EFI_MEMORY_TYPE           ImageDataType;
-    void                     *Unload;
-} EFI_LOADED_IMAGE_PROTOCOL;
-
 /* Block I/O Protocol */
 typedef struct {
     UINT32  MediaId;
@@ -282,56 +278,6 @@ struct _EFI_BLOCK_IO_PROTOCOL {
     EFI_BLOCK_READ      ReadBlocks;
     EFI_BLOCK_WRITE     WriteBlocks;
     EFI_BLOCK_FLUSH     FlushBlocks;
-};
-
-/* Simple File System & File Protocol */
-typedef struct _EFI_FILE_PROTOCOL EFI_FILE_PROTOCOL;
-typedef struct _EFI_SIMPLE_FILE_SYSTEM_PROTOCOL EFI_SIMPLE_FILE_SYSTEM_PROTOCOL;
-
-#define EFI_FILE_MODE_READ  0x0000000000000001ULL
-
-typedef struct {
-    UINT64 Size;
-    UINT64 FileSize;
-    UINT64 PhysicalSize;
-    UINT8  CreateTime[16];
-    UINT8  LastAccessTime[16];
-    UINT8  ModificationTime[16];
-    UINT64 Attribute;
-    CHAR16 FileName[1];
-} EFI_FILE_INFO;
-
-typedef EFI_STATUS (EFIAPI *EFI_FILE_OPEN)(
-    EFI_FILE_PROTOCOL *This, EFI_FILE_PROTOCOL **NewHandle,
-    CHAR16 *FileName, UINT64 OpenMode, UINT64 Attributes
-);
-typedef EFI_STATUS (EFIAPI *EFI_FILE_CLOSE)(EFI_FILE_PROTOCOL *This);
-typedef EFI_STATUS (EFIAPI *EFI_FILE_READ)(EFI_FILE_PROTOCOL *This, UINTN *BufferSize, void *Buffer);
-typedef EFI_STATUS (EFIAPI *EFI_FILE_GET_INFO)(
-    EFI_FILE_PROTOCOL *This, EFI_GUID *InformationType, UINTN *BufferSize, void *Buffer
-);
-
-struct _EFI_FILE_PROTOCOL {
-    UINT64            Revision;
-    EFI_FILE_OPEN     Open;
-    EFI_FILE_CLOSE    Close;
-    void             *Delete;
-    EFI_FILE_READ     Read;
-    void             *Write;
-    void             *GetPosition;
-    void             *SetPosition;
-    EFI_FILE_GET_INFO GetInfo;
-    void             *SetInfo;
-    void             *Flush;
-};
-
-typedef EFI_STATUS (EFIAPI *EFI_SIMPLE_FILE_SYSTEM_OPEN_VOLUME)(
-    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *This, EFI_FILE_PROTOCOL **Root
-);
-
-struct _EFI_SIMPLE_FILE_SYSTEM_PROTOCOL {
-    UINT64                             Revision;
-    EFI_SIMPLE_FILE_SYSTEM_OPEN_VOLUME OpenVolume;
 };
 
 /* PCI I/O Protocol */
@@ -405,20 +351,11 @@ struct _EFI_PCI_IO_PROTOCOL {
 };
 
 /* Standard UEFI Protocol GUIDs */
-static EFI_GUID gEfiLoadedImageProtocolGuid =
-    { 0x5B1B31A1, 0x9562, 0x11D2, { 0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } };
-
 static EFI_GUID gEfiDevicePathProtocolGuid =
     { 0x09576E91, 0x6D3F, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } };
 
 static EFI_GUID gEfiBlockIoProtocolGuid =
     { 0x964E5B21, 0x6459, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } };
-
-static EFI_GUID gEfiSimpleFileSystemProtocolGuid =
-    { 0x0964E5B22, 0x6459, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } };
-
-static EFI_GUID gEfiFileInfoGuid =
-    { 0x09576E92, 0x6D3F, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } };
 
 static EFI_GUID gEfiPciIoProtocolGuid =
     { 0x4CF5B200, 0x68B8, 0x4CA5, { 0x9E, 0xEC, 0xB2, 0x3E, 0x3F, 0x50, 0x02, 0x9A } };

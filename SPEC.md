@@ -54,24 +54,27 @@ QGuard strictly separates **platform-independent QNX OTA logic (~80%)** from **h
 ```text
 .
 ├── Dockerfile                  # Pinned Ubuntu 24.04 build + QEMU/OVMF container
+├── GEMINI.md                   # Engineering discipline & working agreements for contributors/agents
 ├── Makefile                    # Docker-only build and live QEMU verification targets
 ├── README.md                   # Project overview and quickstart
 ├── SPEC.md                     # Technical specification, invariants, and standards
 ├── ROADMAP.md                  # Milestone tracking and implementation progress
 ├── include/
 │   ├── qguard_meta.h           # Shared 128-byte ping-pong metadata ABI, GUIDs, CRC32, i6300esb defs
+│   ├── qguard_gpt.h            # Strict CRC32-validated GPT Unique Partition GUID resolver API
+│   ├── qguard_meta_io.h        # Shared POSIX ping-pong QGUARD_META read/write/transition API
 │   ├── qguard_wdt_hal.h        # Pluggable hardware watchdog interface (qguard_wdt_ops_t)
 │   └── qguard_bundle.h         # Signed update bundle format (Ed25519 + SHA-256)
 ├── uefi/
 │   ├── efi_min.h               # Minimal UEFI 2.x x86_64 ABI definitions (zero external SDK)
-│   └── bootx64.c               # Freestanding UEFI slot switcher + early i6300esb arming
+│   └── bootx64.c               # Freestanding UEFI slot switcher + raw IFS loader + early WDT arming
 ├── qnx/
-│   ├── libmeta/                # Shared raw GPT ping-pong metadata library
+│   ├── libmeta/                # Shared raw GPT + ping-pong metadata library (host & QNX)
 │   ├── wdt/                    # Hardware watchdog drivers (i6300esb) & qguard-wdt CLI
 │   ├── agent/                  # QNX /dev/ota resource manager, Ed25519 verify, streaming flasher
 │   ├── healthd/                # Boot verification daemon & WDT petter/committer
 │   └── mender/                 # Drop-in Mender v3 Update Module adapter
-├── images/                     # QNX 8.0 UEFI IFS buildfiles (Slot A, Slot B good, Slot B hang)
+├── images/                     # Unified QNX 8.0 UEFI IFS template, slot-init script & fault image
 ├── host/
 │   └── console/                # Fleet Control Web UI & HTTP server
 ├── tools/
@@ -108,6 +111,7 @@ All partitions are 1 MiB aligned on a standard GPT disk (512-byte sectors) with 
 ### On-Disk Invariants (`include/qguard_meta.h`)
 - Fixed **128-byte packed struct** (`_Static_assert(sizeof(qguard_meta_t) == 128)`), zero-padded into 4 KiB blocks on disk.
 - Stored twice inside raw `QGUARD_META`: **Copy 0 at offset `0x0000` (LBA 0)** and **Copy 1 at offset `0x1000` (LBA 8)**.
+- Carries slot state (`active_slot`, `pending_slot`, `state`, `tries_left`), hardware watchdog timeout & attribution (`wdt_timeout_sec`, `rollback_count`, `last_boot_flags`), per-slot SHA-256 digests, anti-downgrade epochs (`min_epoch`, `slot_a_epoch`, `slot_b_epoch`), and exact raw IFS payload lengths (`slot_a_ifs_size`, `slot_b_ifs_size`).
 - Validated by `magic == 0x44524751` (`"QGRD"`), `version == 1`, strict bounds (`slot <= 1`, `state <= 2`), monotonic `uint64_t seq`, and IEEE 802.3 `crc32`.
 - **Read rule:** Validate both copies. If both pass CRC32, select the copy with the higher `seq`. If one copy is corrupt (e.g., mid-write power loss), seamlessly fall back to the surviving valid copy.
 - **Write rule:** Increment `seq = current.seq + 1`, recompute `crc32`, and write **strictly to the older/inactive copy** (`target_copy = 1 - current_copy`), followed by `FlushBlocks()` (UEFI) or `fsync()` (QNX). The previously authoritative copy is never overwritten in place.

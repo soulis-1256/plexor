@@ -10,7 +10,8 @@
  *   4. Execute A/B state transition (trial decrement or automatic rollback),
  *      updating ONLY the older ping-pong copy + flushing disk blocks.
  *   5. Arm i6300esb hardware watchdog BEFORE LoadImage/StartImage on trial boots.
- *   6. Chainload \EFI\QNX\SLOT_A.EFI or \EFI\QNX\SLOT_B.EFI.
+ *   6. Read the target QNX 8.0 UEFI IFS directly from raw GPT partition IFS_A or IFS_B
+ *      (zero FAT32 ESP writes during OTA), validate its PE32+ header, and chainload it.
  */
 
 #include "efi_min.h"
@@ -40,6 +41,24 @@ static int mem_eq(const void *a, const void *b, size_t n)
         if (pa[i] != pb[i]) return 0;
     }
     return 1;
+}
+
+static uint16_t rd_le16(const uint8_t *p)
+{
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint32_t rd_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0]
+         | ((uint32_t)p[1] << 8)
+         | ((uint32_t)p[2] << 16)
+         | ((uint32_t)p[3] << 24);
+}
+
+static uint64_t rd_le64(const uint8_t *p)
+{
+    return (uint64_t)rd_le32(p) | ((uint64_t)rd_le32(p + 4) << 32);
 }
 
 /* Console logging helpers (ASCII -> UTF-16LE ConOut) */
@@ -128,7 +147,6 @@ static EFI_PCI_IO_PROTOCOL *find_i6300esb(EFI_BOOT_SERVICES *bs)
             continue;
         }
         if (ids[0] == I6300ESB_PCI_VID && ids[1] == I6300ESB_PCI_DID) {
-            /* Ensure PCI memory space decoding is enabled */
             UINT64 supported = 0;
             pci->Attributes(pci, EfiPciIoAttributeOperationSupported, 0, &supported);
             UINT64 enable = supported & (EFI_PCI_IO_ATTRIBUTE_MEMORY | EFI_PCI_IO_ATTRIBUTE_BUS_MASTER);
@@ -199,31 +217,35 @@ static int i6300esb_arm(EFI_PCI_IO_PROTOCOL *pci, uint32_t timeout_sec)
         return -1;
     }
 
-    /* Enable watchdog (do not set LOCK bit so healthy QNX userspace can disarm/reconfigure) */
+    /* Enable watchdog without setting LOCK so healthy QNX userspace can disarm after checks */
     UINT8 lock_en = I6300ESB_LOCK_ENABLE;
     if (EFI_ERROR(pci->Pci.Write(pci, EfiPciIoWidthUint8, I6300ESB_LOCK_REG, 1, &lock_en))) {
         return -1;
     }
 
-    /* Initial reload/ping */
     UINT16 reload = I6300ESB_RELOAD_BIT;
     i6300esb_unlock(pci);
     pci->Mem.Write(pci, EfiPciIoWidthUint16, 0, I6300ESB_MMIO_RELOAD, 1, &reload);
     return 0;
 }
 
-/* ---------- GPT QGUARD_META Partition Discovery & Ping-Pong I/O ---------- */
+/* ---------- GPT Partition Discovery (Unique Partition GUID) ---------- */
 
 static uint16_t dp_node_len(const EFI_DEVICE_PATH_PROTOCOL *dp)
 {
     return (uint16_t)dp->Length[0] | ((uint16_t)dp->Length[1] << 8);
 }
 
-static EFI_BLOCK_IO_PROTOCOL *find_meta_partition(EFI_BOOT_SERVICES *bs)
+static EFI_BLOCK_IO_PROTOCOL *find_gpt_partition_by_guid(
+    EFI_BOOT_SERVICES *bs,
+    const uint8_t target_guid[16],
+    EFI_DEVICE_PATH_PROTOCOL **out_dp
+)
 {
-    static const uint8_t target_guid[16] = QGUARD_META_PART_GUID_BYTES;
     EFI_HANDLE *handles = NULL;
     UINTN count = 0;
+
+    if (out_dp) *out_dp = NULL;
 
     EFI_STATUS st = bs->LocateHandleBuffer(
         ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &count, &handles
@@ -255,6 +277,7 @@ static EFI_BLOCK_IO_PROTOCOL *find_meta_partition(EFI_BOOT_SERVICES *bs)
                 if (hd->MBRType == 0x02 && hd->SignatureType == 0x02 &&
                     mem_eq(hd->Signature, target_guid, 16)) {
                     found = bio;
+                    if (out_dp) *out_dp = dp;
                     break;
                 }
             }
@@ -266,6 +289,8 @@ static EFI_BLOCK_IO_PROTOCOL *find_meta_partition(EFI_BOOT_SERVICES *bs)
     bs->FreePool(handles);
     return found;
 }
+
+/* ---------- Ping-Pong QGUARD_META Block I/O ---------- */
 
 static EFI_STATUS meta_read_copy(EFI_BLOCK_IO_PROTOCOL *bio, int copy_idx, qguard_meta_t *out, uint8_t *io_buf)
 {
@@ -299,128 +324,179 @@ static EFI_STATUS meta_write_copy(EFI_BLOCK_IO_PROTOCOL *bio, int copy_idx, cons
     return EFI_SUCCESS;
 }
 
-/* ---------- Chainloading QNX .EFI Image from ESP ---------- */
+/* ---------- Raw GPT IFS_A / IFS_B PE32+ Validation & Loading ---------- */
 
-static EFI_DEVICE_PATH_PROTOCOL *build_child_device_path(
-    EFI_BOOT_SERVICES *bs,
-    const EFI_DEVICE_PATH_PROTOCOL *dev_dp,
-    const CHAR16 *rel_path
-)
+typedef struct {
+    uint64_t image_base;
+    uint32_t size_of_image;
+    uint32_t raw_file_end;
+} pe32p_info_t;
+
+/* Validate minimal PE32+ x86_64 header in first 4 KiB of raw IFS partition */
+static int inspect_pe32p_header(const uint8_t hdr[4096], pe32p_info_t *out)
 {
-    size_t dev_len = 0;
-    const EFI_DEVICE_PATH_PROTOCOL *cur = dev_dp;
-    while (cur && cur->Type != END_DEVICE_PATH_TYPE) {
-        uint16_t nlen = dp_node_len(cur);
-        if (nlen < 4) break;
-        dev_len += nlen;
-        cur = (const EFI_DEVICE_PATH_PROTOCOL *)((const uint8_t *)cur + nlen);
+    if (hdr[0] != 'M' || hdr[1] != 'Z') return -1;
+
+    uint32_t pe_off = rd_le32(hdr + 0x3C);
+    if (pe_off < 0x40u || pe_off > 4096u - 264u) return -1;
+    if (rd_le32(hdr + pe_off) != 0x00004550u) return -1; /* "PE\0\0" */
+
+    const uint8_t *coff = hdr + pe_off + 4u;
+    uint16_t machine = rd_le16(coff + 0u);
+    uint16_t num_sections = rd_le16(coff + 2u);
+    uint16_t opt_hdr_size = rd_le16(coff + 16u);
+    if (machine != 0x8664u || num_sections == 0u || opt_hdr_size < 112u) return -1;
+
+    uint32_t opt_off = pe_off + 24u;
+    uint32_t sec_off = opt_off + opt_hdr_size;
+    if (sec_off > 4096u || (uint32_t)num_sections * 40u > 4096u - sec_off) return -1;
+
+    const uint8_t *opt = hdr + opt_off;
+    if (rd_le16(opt + 0u) != 0x020Bu) return -1; /* PE32+ magic */
+
+    uint64_t image_base = rd_le64(opt + 24u);
+    uint32_t size_of_image = rd_le32(opt + 56u);
+    uint32_t size_of_headers = rd_le32(opt + 60u);
+    if (size_of_image < 4096u || size_of_headers < 512u) return -1;
+
+    uint32_t raw_end = size_of_headers;
+    for (uint16_t i = 0; i < num_sections; i++) {
+        const uint8_t *s = hdr + sec_off + (uint32_t)i * 40u;
+        uint32_t raw_size = rd_le32(s + 16u);
+        uint32_t raw_ptr = rd_le32(s + 20u);
+        if (raw_size > 0u) {
+            uint64_t end = (uint64_t)raw_ptr + (uint64_t)raw_size;
+            if (end > 0xFFFFFFFFULL) return -1;
+            if ((uint32_t)end > raw_end) {
+                raw_end = (uint32_t)end;
+            }
+        }
     }
 
-    size_t chars = 0;
-    while (rel_path[chars] != 0) chars++;
-    size_t path_bytes = (chars + 1) * sizeof(CHAR16);
-    uint16_t fp_node_len = (uint16_t)(sizeof(EFI_DEVICE_PATH_PROTOCOL) + path_bytes);
-    size_t total_len = dev_len + fp_node_len + sizeof(EFI_DEVICE_PATH_PROTOCOL);
-
-    uint8_t *buf = NULL;
-    if (EFI_ERROR(bs->AllocatePool(EfiLoaderData, total_len, (void **)&buf)) || !buf) {
-        return NULL;
-    }
-
-    size_t off = 0;
-    if (dev_len > 0) {
-        memcpy(buf, dev_dp, dev_len);
-        off += dev_len;
-    }
-
-    EFI_DEVICE_PATH_PROTOCOL *fp = (EFI_DEVICE_PATH_PROTOCOL *)(buf + off);
-    fp->Type = MEDIA_DEVICE_PATH;
-    fp->SubType = MEDIA_FILEPATH_DP;
-    fp->Length[0] = (uint8_t)(fp_node_len & 0xFFu);
-    fp->Length[1] = (uint8_t)((fp_node_len >> 8) & 0xFFu);
-    memcpy(buf + off + sizeof(EFI_DEVICE_PATH_PROTOCOL), rel_path, path_bytes);
-    off += fp_node_len;
-
-    EFI_DEVICE_PATH_PROTOCOL *end = (EFI_DEVICE_PATH_PROTOCOL *)(buf + off);
-    end->Type = END_DEVICE_PATH_TYPE;
-    end->SubType = END_ENTIRE_DP_SUBTYPE;
-    end->Length[0] = 4;
-    end->Length[1] = 0;
-
-    return (EFI_DEVICE_PATH_PROTOCOL *)buf;
+    out->image_base = image_base;
+    out->size_of_image = size_of_image;
+    out->raw_file_end = raw_end;
+    return 0;
 }
 
-static EFI_STATUS load_esp_file(
+static int ranges_overlap(uint64_t a_start, uint64_t a_len, uint64_t b_start, uint64_t b_len)
+{
+    uint64_t a_end = a_start + a_len;
+    uint64_t b_end = b_start + b_len;
+    return (a_start < b_end) && (b_start < a_end);
+}
+
+static EFI_STATUS load_raw_ifs_partition(
     EFI_BOOT_SERVICES *bs,
-    EFI_HANDLE esp_handle,
-    CHAR16 *path,
-    void **out_buf,
-    UINTN *out_size
+    EFI_BLOCK_IO_PROTOCOL *bio,
+    uint32_t expected_size,
+    EFI_PHYSICAL_ADDRESS *out_phys,
+    UINTN *out_pages,
+    UINTN *out_img_size
 )
 {
-    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *fs = NULL;
-    EFI_STATUS st = bs->HandleProtocol(esp_handle, &gEfiSimpleFileSystemProtocolGuid, (void **)&fs);
-    if (EFI_ERROR(st) || !fs) return st;
-
-    EFI_FILE_PROTOCOL *root = NULL;
-    st = fs->OpenVolume(fs, &root);
-    if (EFI_ERROR(st) || !root) return st;
-
-    EFI_FILE_PROTOCOL *file = NULL;
-    st = root->Open(root, &file, path, EFI_FILE_MODE_READ, 0);
-    if (EFI_ERROR(st) || !file) {
-        root->Close(root);
-        return st;
+    UINT32 bs_bytes = bio->Media->BlockSize;
+    if (bs_bytes == 0 || (4096u % bs_bytes) != 0) {
+        return EFI_UNSUPPORTED;
     }
 
-    UINTN info_sz = 0;
-    st = file->GetInfo(file, &gEfiFileInfoGuid, &info_sz, NULL);
-    if (st != EFI_BUFFER_TOO_SMALL || info_sz == 0) {
-        file->Close(file);
-        root->Close(root);
-        return EFI_ERROR(st) ? st : EFI_LOAD_ERROR;
-    }
+    uint64_t part_bytes = (bio->Media->LastBlock + 1ULL) * (uint64_t)bs_bytes;
 
-    EFI_FILE_INFO *info = NULL;
-    st = bs->AllocatePool(EfiLoaderData, info_sz, (void **)&info);
-    if (EFI_ERROR(st) || !info) {
-        file->Close(file);
-        root->Close(root);
-        return st;
-    }
+    /* Read first 4 KiB to inspect and validate the PE32+ QNX UEFI IFS header */
+    uint8_t *hdr_buf = NULL;
+    EFI_STATUS st = bs->AllocatePool(EfiLoaderData, 4096u, (void **)&hdr_buf);
+    if (EFI_ERROR(st) || !hdr_buf) return EFI_OUT_OF_RESOURCES;
 
-    st = file->GetInfo(file, &gEfiFileInfoGuid, &info_sz, info);
+    st = bio->ReadBlocks(bio, bio->Media->MediaId, 0, 4096u, hdr_buf);
     if (EFI_ERROR(st)) {
-        bs->FreePool(info);
-        file->Close(file);
-        root->Close(root);
+        bs->FreePool(hdr_buf);
         return st;
     }
 
-    UINTN file_size = (UINTN)info->FileSize;
-    bs->FreePool(info);
-
-    void *buf = NULL;
-    st = bs->AllocatePool(EfiLoaderData, file_size, &buf);
-    if (EFI_ERROR(st) || !buf) {
-        file->Close(file);
-        root->Close(root);
-        return st;
+    pe32p_info_t pe;
+    int pe_ok = inspect_pe32p_header(hdr_buf, &pe);
+    bs->FreePool(hdr_buf);
+    if (pe_ok != 0) {
+        puts_ascii("[QGUARD-UEFI] ERROR: Raw IFS partition does not contain a valid PE32+ x86_64 image!\n");
+        return EFI_LOAD_ERROR;
     }
 
-    UINTN read_sz = file_size;
-    st = file->Read(file, &read_sz, buf);
-    file->Close(file);
-    root->Close(root);
-
-    if (EFI_ERROR(st) || read_sz != file_size) {
-        bs->FreePool(buf);
-        return EFI_ERROR(st) ? st : EFI_LOAD_ERROR;
+    uint64_t img_size = pe.raw_file_end;
+    if (expected_size != 0u) {
+        if (expected_size < pe.raw_file_end || (uint64_t)expected_size > part_bytes) {
+            puts_ascii("[QGUARD-UEFI] ERROR: Recorded IFS size does not match PE32+ header bounds!\n");
+            return EFI_LOAD_ERROR;
+        }
+        img_size = expected_size;
+    }
+    if (img_size < 4096u || img_size > part_bytes) {
+        puts_ascii("[QGUARD-UEFI] ERROR: Raw IFS size exceeds partition bounds!\n");
+        return EFI_LOAD_ERROR;
     }
 
-    *out_buf = buf;
-    *out_size = file_size;
+    uint64_t aligned_bytes = (img_size + (uint64_t)bs_bytes - 1ULL) & ~((uint64_t)bs_bytes - 1ULL);
+    UINTN pages = (UINTN)((aligned_bytes + EFI_PAGE_SIZE - 1ULL) / EFI_PAGE_SIZE);
+
+    /*
+     * Allocate page-aligned SourceBuffer for LoadImage.
+     * QNX UEFI IFS images have IMAGE_FILE_RELOCS_STRIPPED at fixed ImageBase (e.g. 0x4000000),
+     * so verify our staging buffer does not collide with [ImageBase, ImageBase + SizeOfImage).
+     */
+    EFI_PHYSICAL_ADDRESS phys = 0;
+    st = bs->AllocatePages(AllocateAnyPages, EfiLoaderData, pages, &phys);
+    if (EFI_ERROR(st)) return st;
+
+    if (ranges_overlap(phys, (uint64_t)pages * EFI_PAGE_SIZE, pe.image_base, pe.size_of_image)) {
+        EFI_PHYSICAL_ADDRESS alt = 0;
+        st = bs->AllocatePages(AllocateAnyPages, EfiLoaderData, pages, &alt);
+        bs->FreePages(phys, pages);
+        if (EFI_ERROR(st) ||
+            ranges_overlap(alt, (uint64_t)pages * EFI_PAGE_SIZE, pe.image_base, pe.size_of_image)) {
+            if (!EFI_ERROR(st)) bs->FreePages(alt, pages);
+            puts_ascii("[QGUARD-UEFI] ERROR: Staging buffer collided with fixed QNX ImageBase!\n");
+            return EFI_OUT_OF_RESOURCES;
+        }
+        phys = alt;
+    }
+
+    /* Read raw partition in 1 MiB chunks for firmware BlockIo reliability */
+    uint8_t *dst = (uint8_t *)(uintptr_t)phys;
+    uint64_t done = 0;
+    const uint64_t chunk_max = 1024ULL * 1024ULL;
+    while (done < aligned_bytes) {
+        uint64_t rem = aligned_bytes - done;
+        uint64_t chunk = (rem > chunk_max) ? chunk_max : rem;
+        EFI_LBA lba = done / (uint64_t)bs_bytes;
+        st = bio->ReadBlocks(bio, bio->Media->MediaId, lba, (UINTN)chunk, dst + done);
+        if (EFI_ERROR(st)) {
+            bs->FreePages(phys, pages);
+            return st;
+        }
+        done += chunk;
+    }
+
+    puts_ascii("[QGUARD-UEFI] Loaded raw IFS PE32+ size=");
+    put_u64(img_size);
+    puts_ascii(" ImageBase=");
+    put_hex64(pe.image_base);
+    puts_ascii(" buf=");
+    put_hex64(phys);
+    puts_ascii("\n");
+
+    *out_phys = phys;
+    *out_pages = pages;
+    *out_img_size = (UINTN)img_size;
     return EFI_SUCCESS;
+}
+
+static void halt_for_watchdog_if_armed(EFI_BOOT_SERVICES *bs, int arm_watchdog)
+{
+    if (arm_watchdog) {
+        puts_ascii("[QGUARD-UEFI] Halting for hardware watchdog reset -> automatic rollback...\n");
+        for (;;) {
+            bs->Stall(500000);
+        }
+    }
 }
 
 /* ---------- Entry Point ---------- */
@@ -431,7 +507,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     gConOut = SystemTable->ConOut;
 
     puts_ascii("\n========================================================\n");
-    puts_ascii("[QGUARD-UEFI] QNX 8.0 A/B Boot Switcher v0.1\n");
+    puts_ascii("[QGUARD-UEFI] QNX 8.0 A/B Boot Switcher v0.2 (Raw IFS)\n");
     puts_ascii("========================================================\n");
 
     /* 1. Locate Intel 6300ESB PCI hardware watchdog */
@@ -456,7 +532,9 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     }
 
     /* 3. Locate raw GPT QGUARD_META partition & read both ping-pong copies */
-    EFI_BLOCK_IO_PROTOCOL *meta_bio = find_meta_partition(bs);
+    static const uint8_t meta_guid[16] = QGUARD_META_PART_GUID_BYTES;
+    EFI_BLOCK_IO_PROTOCOL *meta_bio = find_gpt_partition_by_guid(bs, meta_guid, NULL);
+
     qguard_meta_t c0, c1, meta;
     memset(&c0, 0, sizeof(c0));
     memset(&c1, 0, sizeof(c1));
@@ -558,7 +636,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
 
     bs->FreePool(io_buf);
 
-    /* 5. Arm hardware watchdog BEFORE LoadImage/StartImage on trial boots */
+    /* 5. Arm hardware watchdog BEFORE loading/starting QNX on trial boots */
     if (arm_watchdog) {
         if (i6300esb_arm(wdt_pci, meta.wdt_timeout_sec) == 0) {
             puts_ascii("[QGUARD-UEFI] Armed i6300esb hardware watchdog (");
@@ -569,62 +647,44 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         }
     }
 
-    /* 6. Load and start target QNX UEFI IFS (\EFI\QNX\SLOT_A.EFI or SLOT_B.EFI) */
-    EFI_LOADED_IMAGE_PROTOCOL *loaded = NULL;
-    EFI_STATUS st = bs->HandleProtocol(ImageHandle, &gEfiLoadedImageProtocolGuid, (void **)&loaded);
-    if (EFI_ERROR(st) || !loaded) {
-        puts_ascii("[QGUARD-UEFI] FATAL: LoadedImage protocol unavailable\n");
+    /* 6. Locate raw GPT partition IFS_A or IFS_B and load QNX UEFI IFS directly */
+    static const uint8_t ifs_a_guid[16] = QGUARD_IFS_A_PART_GUID_BYTES;
+    static const uint8_t ifs_b_guid[16] = QGUARD_IFS_B_PART_GUID_BYTES;
+    const uint8_t *slot_guid = (target_slot == QGUARD_SLOT_A) ? ifs_a_guid : ifs_b_guid;
+    uint32_t expected_ifs_size = (target_slot == QGUARD_SLOT_A) ? meta.slot_a_ifs_size : meta.slot_b_ifs_size;
+
+    puts_ascii("[QGUARD-UEFI] Chainloading raw GPT partition ");
+    puts_ascii(target_slot == QGUARD_SLOT_A ? "IFS_A" : "IFS_B");
+    puts_ascii("\n");
+
+    EFI_DEVICE_PATH_PROTOCOL *ifs_dp = NULL;
+    EFI_BLOCK_IO_PROTOCOL *ifs_bio = find_gpt_partition_by_guid(bs, slot_guid, &ifs_dp);
+    if (!ifs_bio) {
+        puts_ascii("[QGUARD-UEFI] ERROR: Target raw IFS partition not found!\n");
+        halt_for_watchdog_if_armed(bs, arm_watchdog);
+        return EFI_NOT_FOUND;
+    }
+
+    EFI_PHYSICAL_ADDRESS img_phys = 0;
+    UINTN img_pages = 0;
+    UINTN img_size = 0;
+    EFI_STATUS st = load_raw_ifs_partition(bs, ifs_bio, expected_ifs_size, &img_phys, &img_pages, &img_size);
+    if (EFI_ERROR(st)) {
+        puts_ascii("[QGUARD-UEFI] ERROR: Failed to load raw IFS partition: ");
+        put_hex64(st);
+        puts_ascii("\n");
+        halt_for_watchdog_if_armed(bs, arm_watchdog);
         return st;
     }
 
-    CHAR16 *slot_path = (target_slot == QGUARD_SLOT_A) ? L"\\EFI\\QNX\\SLOT_A.EFI"
-                                                       : L"\\EFI\\QNX\\SLOT_B.EFI";
-    puts_ascii("[QGUARD-UEFI] Chainloading ");
-    puts_ascii(target_slot == QGUARD_SLOT_A ? "\\EFI\\QNX\\SLOT_A.EFI" : "\\EFI\\QNX\\SLOT_B.EFI");
-    puts_ascii(" (switcher ImageBase=");
-    put_hex64((uint64_t)(uintptr_t)loaded->ImageBase);
-    puts_ascii(")\n");
-
-    EFI_DEVICE_PATH_PROTOCOL *esp_dp = NULL;
-    bs->HandleProtocol(loaded->DeviceHandle, &gEfiDevicePathProtocolGuid, (void **)&esp_dp);
-    EFI_DEVICE_PATH_PROTOCOL *child_dp = build_child_device_path(bs, esp_dp, slot_path);
-    if (!child_dp) {
-        puts_ascii("[QGUARD-UEFI] ERROR: Failed to build child device path\n");
-        if (arm_watchdog) {
-            for (;;) { bs->Stall(500000); }
-        }
-        return EFI_LOAD_ERROR;
-    }
-
-    /* Let UEFI LoadImage open the ESP file directly (avoids holding a multi-MB pool copy) */
     EFI_HANDLE child_handle = NULL;
-    st = bs->LoadImage(FALSE, ImageHandle, child_dp, NULL, 0, &child_handle);
+    st = bs->LoadImage(FALSE, ImageHandle, ifs_dp, (void *)(uintptr_t)img_phys, img_size, &child_handle);
+    bs->FreePages(img_phys, img_pages);
     if (EFI_ERROR(st)) {
-        /* Fallback: try loading via SimpleFileSystem buffer with NULL DevicePath */
-        puts_ascii("[QGUARD-UEFI] Direct LoadImage returned ");
-        put_hex64(st);
-        puts_ascii(", trying buffer fallback...\n");
-        void *img_buf = NULL;
-        UINTN img_size = 0;
-        st = load_esp_file(bs, loaded->DeviceHandle, slot_path, &img_buf, &img_size);
-        if (!EFI_ERROR(st)) {
-            puts_ascii("[QGUARD-UEFI] Read EFI file size=");
-            put_u64(img_size);
-            puts_ascii(" buf=");
-            put_hex64((uint64_t)(uintptr_t)img_buf);
-            puts_ascii("\n");
-            st = bs->LoadImage(FALSE, ImageHandle, NULL, img_buf, img_size, &child_handle);
-            bs->FreePool(img_buf);
-        }
-    }
-    if (EFI_ERROR(st)) {
-        puts_ascii("[QGUARD-UEFI] ERROR: LoadImage failed: ");
+        puts_ascii("[QGUARD-UEFI] ERROR: LoadImage(SourceBuffer) failed: ");
         put_hex64(st);
         puts_ascii("\n");
-        if (arm_watchdog) {
-            puts_ascii("[QGUARD-UEFI] Halting for hardware watchdog reset -> rollback...\n");
-            for (;;) { bs->Stall(500000); }
-        }
+        halt_for_watchdog_if_armed(bs, arm_watchdog);
         return st;
     }
 
@@ -632,9 +692,6 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     puts_ascii("[QGUARD-UEFI] ERROR: StartImage returned unexpectedly: ");
     put_hex64(st);
     puts_ascii("\n");
-    if (arm_watchdog) {
-        puts_ascii("[QGUARD-UEFI] Halting for hardware watchdog reset -> rollback...\n");
-        for (;;) { bs->Stall(500000); }
-    }
+    halt_for_watchdog_if_armed(bs, arm_watchdog);
     return st;
 }

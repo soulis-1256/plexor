@@ -23,10 +23,10 @@ Tracks implementation milestones and verification checkpoints against [SPEC.md](
 
 ---
 
-## Milestone 1 — Modular HALs, Raw `IFS_A`/`IFS_B`, Signed Bundles & `/dev/ota` Agent (**NEXT**)
+## Milestone 1 — Modular HALs, Raw `IFS_A`/`IFS_B`, Signed Bundles & `/dev/ota` Agent (**IN PROGRESS**)
 
-- [ ] Migrate `SLOT_A.EFI` / `SLOT_B.EFI` into raw GPT `IFS_A` / `IFS_B` partitions loaded directly by `BOOTX64.EFI` via `EFI_BLOCK_IO_PROTOCOL` (zero FAT32 ESP writes during OTA)
-- [ ] Extract reusable modules: `include/qguard_wdt_hal.h` (`qguard_wdt_ops_t` + `i6300esb` driver) and `qnx/libmeta/` (shared raw GPT ping-pong metadata library)
+- [x] Migrate `SLOT_A.EFI` / `SLOT_B.EFI` into raw GPT `IFS_A` / `IFS_B` partitions loaded directly by `BOOTX64.EFI` via `EFI_BLOCK_IO_PROTOCOL` (zero FAT32 ESP writes during OTA; verified live including corrupt-IFS fail-closed rollback)
+- [x] Extract reusable modules: `include/qguard_wdt_hal.h` (`qguard_wdt_ops_t` + `i6300esb` driver), `qnx/libmeta/` (shared CRC32-validated GPT GUID resolver + ping-pong metadata library), and unified `images/slot_healthy.build.in` + `images/slot_init.sh`
 - [ ] Wire `io-sock` + `devs-vtnet_pci.so` + DHCP networking in Slot A / Slot B QNX IFS images
 - [ ] Define signed bundle format (`include/qguard_bundle.h`) and host Ed25519 + SHA-256 signer (`qguard-bundle`) with anti-downgrade epoch counter
 - [ ] Build QNX `/dev/ota` resource manager (`qguardd`): streaming Ed25519 + SHA-256 verification, atomic inactive-slot (`IFS` + `ROOT`) raw partition flashing, state transitions, and live JSON status endpoint

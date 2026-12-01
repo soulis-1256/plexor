@@ -1,10 +1,10 @@
 /*
- * qguard_meta.h - Shared A/B OTA ping-pong metadata & hardware watchdog ABI
+ * qguard_meta.h - Shared A/B OTA ping-pong metadata ABI, GPT GUIDs & watchdog defs
  *
- * Shared across:
+ * Shared cleanly across:
  *   - Freestanding UEFI slot switcher (uefi/bootx64.c)
- *   - QNX 8.0 target tools & OTA agent (qnx/)
- *   - Host build/inspection CLI (tools/qguard_meta_tool.c)
+ *   - QNX 8.0 shared libraries, CLI & OTA agent (qnx/)
+ *   - Host build & inspection CLI (tools/qguard_meta_tool.c)
  */
 
 #ifndef QGUARD_META_H
@@ -23,6 +23,7 @@
 #define QGUARD_META_COPY0_LBA      0u
 #define QGUARD_META_COPY1_LBA      8u
 #define QGUARD_META_BLOCK_SIZE     4096u
+#define QGUARD_META_PART_SIZE      (1024u * 1024u) /* 1 MiB raw partition */
 
 /* Default trial boot settings */
 #define QGUARD_DEFAULT_TRIES       1u
@@ -31,21 +32,60 @@
 #define QGUARD_MAX_WDT_SEC         300u
 
 /*
- * Custom GPT Type GUID & Unique Partition GUID for QGUARD_META (UEFI mixed-endian wire format)
+ * Deterministic GPT Type & Unique Partition GUIDs (UEFI mixed-endian wire format)
  *
- * Type GUID:   51475244-4D45-5441-0000-000000000001 ("QGRD-META-0001")
- * Unique GUID: 51475244-4D45-5441-5041-525400000002 ("QGRD-META-PART-0002")
+ * Partition table layout (1 MiB aligned, matching SPEC.md Section 3):
+ *   1. ESP         (64 MiB) - Read-only EFI System Partition (BOOTX64.EFI only)
+ *   2. QGUARD_META ( 1 MiB) - Raw ping-pong A/B state (Copy 0 @ 0x0, Copy 1 @ 0x1000)
+ *   3. IFS_A       (16 MiB) - Raw Slot A QNX 8.0 UEFI IFS image
+ *   4. IFS_B       (16 MiB) - Raw Slot B QNX 8.0 UEFI IFS image
+ *   5. ROOT_A      (32 MiB) - QNX6 Slot A /system rootfs
+ *   6. ROOT_B      (32 MiB) - QNX6 Slot B /system rootfs
+ *   7. DATA        (32 MiB) - QNX6 persistent /data
  */
+#define QGUARD_META_TYPE_GUID_STR   "51475244-4D45-5441-0000-000000000001"
+#define QGUARD_IFS_A_TYPE_GUID_STR  "51475244-4946-5341-0000-000000000001"
+#define QGUARD_IFS_B_TYPE_GUID_STR  "51475244-4946-5342-0000-000000000002"
+
+#define QGUARD_ESP_PART_GUID_STR    "51475244-4D45-5441-5041-525400000001"
+#define QGUARD_META_PART_GUID_STR   "51475244-4D45-5441-5041-525400000002"
+#define QGUARD_IFS_A_PART_GUID_STR  "51475244-4D45-5441-5041-525400000003"
+#define QGUARD_IFS_B_PART_GUID_STR  "51475244-4D45-5441-5041-525400000004"
+#define QGUARD_ROOT_A_PART_GUID_STR "51475244-4D45-5441-5041-525400000005"
+#define QGUARD_ROOT_B_PART_GUID_STR "51475244-4D45-5441-5041-525400000006"
+#define QGUARD_DATA_PART_GUID_STR   "51475244-4D45-5441-5041-525400000007"
+
 #define QGUARD_META_TYPE_GUID_BYTES \
     { 0x44, 0x52, 0x47, 0x51, 0x45, 0x4D, 0x41, 0x54, \
       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01 }
+#define QGUARD_IFS_A_TYPE_GUID_BYTES \
+    { 0x44, 0x52, 0x47, 0x51, 0x46, 0x49, 0x41, 0x53, \
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01 }
+#define QGUARD_IFS_B_TYPE_GUID_BYTES \
+    { 0x44, 0x52, 0x47, 0x51, 0x46, 0x49, 0x42, 0x53, \
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02 }
 
+#define QGUARD_ESP_PART_GUID_BYTES \
+    { 0x44, 0x52, 0x47, 0x51, 0x45, 0x4D, 0x41, 0x54, \
+      0x50, 0x41, 0x52, 0x54, 0x00, 0x00, 0x00, 0x01 }
 #define QGUARD_META_PART_GUID_BYTES \
     { 0x44, 0x52, 0x47, 0x51, 0x45, 0x4D, 0x41, 0x54, \
       0x50, 0x41, 0x52, 0x54, 0x00, 0x00, 0x00, 0x02 }
-
-#define QGUARD_META_TYPE_GUID_STR  "51475244-4D45-5441-0000-000000000001"
-#define QGUARD_META_PART_GUID_STR  "51475244-4D45-5441-5041-525400000002"
+#define QGUARD_IFS_A_PART_GUID_BYTES \
+    { 0x44, 0x52, 0x47, 0x51, 0x45, 0x4D, 0x41, 0x54, \
+      0x50, 0x41, 0x52, 0x54, 0x00, 0x00, 0x00, 0x03 }
+#define QGUARD_IFS_B_PART_GUID_BYTES \
+    { 0x44, 0x52, 0x47, 0x51, 0x45, 0x4D, 0x41, 0x54, \
+      0x50, 0x41, 0x52, 0x54, 0x00, 0x00, 0x00, 0x04 }
+#define QGUARD_ROOT_A_PART_GUID_BYTES \
+    { 0x44, 0x52, 0x47, 0x51, 0x45, 0x4D, 0x41, 0x54, \
+      0x50, 0x41, 0x52, 0x54, 0x00, 0x00, 0x00, 0x05 }
+#define QGUARD_ROOT_B_PART_GUID_BYTES \
+    { 0x44, 0x52, 0x47, 0x51, 0x45, 0x4D, 0x41, 0x54, \
+      0x50, 0x41, 0x52, 0x54, 0x00, 0x00, 0x00, 0x06 }
+#define QGUARD_DATA_PART_GUID_BYTES \
+    { 0x44, 0x52, 0x47, 0x51, 0x45, 0x4D, 0x41, 0x54, \
+      0x50, 0x41, 0x52, 0x54, 0x00, 0x00, 0x00, 0x07 }
 
 /* Intel 6300ESB PCI Watchdog (QEMU -device i6300esb) */
 #define I6300ESB_PCI_VID         0x8086u
@@ -101,9 +141,14 @@ typedef struct __attribute__((packed)) {
     uint32_t rollback_count;   /* Total rollbacks recorded */
     uint32_t last_boot_flags;  /* QGUARD_LBF_* written by UEFI switcher */
     uint32_t flags;            /* QGUARD_FLAG_* */
-    uint8_t  slot_a_sha256[32];
-    uint8_t  slot_b_sha256[32];
-    uint32_t reserved[6];
+    uint8_t  slot_a_sha256[32];/* SHA-256 of Slot A IFS payload (0 = unset) */
+    uint8_t  slot_b_sha256[32];/* SHA-256 of Slot B IFS payload (0 = unset) */
+    uint32_t min_epoch;        /* Anti-downgrade monotonic minimum accepted epoch */
+    uint32_t slot_a_epoch;     /* Installed build epoch for Slot A */
+    uint32_t slot_b_epoch;     /* Installed build epoch for Slot B */
+    uint32_t slot_a_ifs_size;  /* Exact byte length of raw IFS_A PE32+ image */
+    uint32_t slot_b_ifs_size;  /* Exact byte length of raw IFS_B PE32+ image */
+    uint32_t reserved;         /* Reserved for future use (must be 0) */
     uint32_t crc32;            /* IEEE CRC32 over bytes [0 .. offsetof(crc32)) */
 } qguard_meta_t;
 
@@ -156,6 +201,21 @@ static inline int qguard_meta_select(const qguard_meta_t *c0, const qguard_meta_
     if (v0) return 0;
     if (v1) return 1;
     return -1;
+}
+
+static inline const char *qguard_state_name(uint8_t state)
+{
+    switch (state) {
+    case QGUARD_STATE_CONFIRMED: return "CONFIRMED";
+    case QGUARD_STATE_TRIAL:     return "TRIAL";
+    case QGUARD_STATE_ROLLBACK:  return "ROLLBACK";
+    default:                     return "UNKNOWN";
+    }
+}
+
+static inline char qguard_slot_char(uint8_t slot)
+{
+    return (slot == QGUARD_SLOT_A) ? 'A' : (slot == QGUARD_SLOT_B ? 'B' : '?');
 }
 
 /*
