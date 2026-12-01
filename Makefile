@@ -1,11 +1,34 @@
 # QNX 8.0 Power-Cut & Crash-Resilient A/B OS OTA Engine (QOTA)
+#
+# Docker is required for all builds and QEMU verification tests.
+# Invoking any build/test target from the host transparently executes it inside
+# the pinned QOTA container via tools/docker-dev.sh.
 SHELL := /bin/bash
-QNX_ENV ?= $(HOME)/qnx800/qnxsdp-env.sh
 BUILD := build
 DOCKER_IMAGE ?= qota-dev:latest
+QNX_ENV := /opt/qnx800/qnxsdp-env.sh
 
-.PHONY: all clean uefi tools qnx-wdt ifs disk-hang disk-good run-hang run-good smoke \
-        docker-build docker-smoke docker-shell
+.PHONY: all clean image shell uefi tools qnx-wdt ifs disk-hang disk-good run-hang run-good smoke
+
+ifneq ($(QOTA_IN_DOCKER),1)
+
+# --- Host-side entrypoints (automatically dispatched into Docker) ---
+
+all uefi tools qnx-wdt ifs disk-hang disk-good run-hang run-good smoke:
+	@./tools/docker-dev.sh "make $@"
+
+image:
+	docker build -t $(DOCKER_IMAGE) .
+
+shell:
+	@./tools/docker-dev.sh
+
+clean:
+	rm -rf $(BUILD)
+
+else
+
+# --- Container-side build & verification recipes ---
 
 all: disk-hang
 
@@ -102,26 +125,15 @@ $(BUILD)/qota-disk-good.img: $(BUILD)/BOOTX64.EFI $(BUILD)/SLOT_A.EFI $(BUILD)/S
 	    --out $(BUILD)/qota-disk-good.img
 
 run-hang: disk-hang
-	chmod +x tools/run_qemu.sh
 	./tools/run_qemu.sh $(BUILD)/qota-disk-hang.img
 
 run-good: disk-good
-	chmod +x tools/run_qemu.sh
 	./tools/run_qemu.sh $(BUILD)/qota-disk-good.img
 
 smoke: disk-hang disk-good
 	python3 tests/m0_smoke_test.py
 
-docker-build:
-	docker build -t $(DOCKER_IMAGE) .
-
-docker-smoke:
-	chmod +x tools/docker-dev.sh
-	./tools/docker-dev.sh "make clean && make smoke"
-
-docker-shell:
-	chmod +x tools/docker-dev.sh
-	./tools/docker-dev.sh
-
 clean:
 	rm -rf $(BUILD)
+
+endif

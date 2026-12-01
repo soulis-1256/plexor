@@ -23,8 +23,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         qemu-system-x86 \
     && rm -rf /var/lib/apt/lists/*
 
-# Ensure QNX SDP paths resolve cleanly when bind-mounted at /opt/qnx800
-ENV QNX_ENV=/opt/qnx800/qnxsdp-env.sh \
+# Pin container marker and runtime paths for QNX SDP (mounted at /opt/qnx800) and OVMF
+ENV QOTA_IN_DOCKER=1 \
+    QNX_ENV=/opt/qnx800/qnxsdp-env.sh \
     OVMF_CODE=/usr/share/OVMF/OVMF_CODE_4M.fd \
     OVMF_VARS_SRC=/usr/share/OVMF/OVMF_VARS_4M.fd \
     PYTHONDONTWRITEBYTECODE=1

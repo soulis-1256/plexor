@@ -1,29 +1,16 @@
 #!/usr/bin/env bash
 # Zero-root, reproducible QEMU launcher for QNX 8.0 UEFI A/B OTA with real i6300esb hardware watchdog.
+# Runs inside the pinned QOTA Docker container (OVMF paths guaranteed by Dockerfile).
 set -euo pipefail
 
+if [ "${QOTA_IN_DOCKER:-0}" != "1" ]; then
+    echo "ERROR: run_qemu.sh must be executed inside the QOTA Docker container (use 'make run-hang' / 'make smoke')." >&2
+    exit 1
+fi
+
 DISK="${1:-build/qota-disk-hang.img}"
-
-# Auto-detect OVMF across Arch/CachyOS, Ubuntu/Debian, and Fedora
-find_first() {
-    for p in "$@"; do
-        if [ -f "$p" ]; then echo "$p"; return 0; fi
-    done
-    return 1
-}
-
-OVMF_CODE="${OVMF_CODE:-$(find_first \
-    /usr/share/edk2/x64/OVMF_CODE.4m.fd \
-    /usr/share/OVMF/OVMF_CODE_4M.fd \
-    /usr/share/OVMF/OVMF_CODE.fd \
-    /usr/share/edk2/ovmf/OVMF_CODE.fd || true)}"
-
-OVMF_VARS_SRC="${OVMF_VARS_SRC:-$(find_first \
-    /usr/share/edk2/x64/OVMF_VARS.4m.fd \
-    /usr/share/OVMF/OVMF_VARS_4M.fd \
-    /usr/share/OVMF/OVMF_VARS.fd \
-    /usr/share/edk2/ovmf/OVMF_VARS.fd || true)}"
-
+OVMF_CODE="${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}"
+OVMF_VARS_SRC="${OVMF_VARS_SRC:-/usr/share/OVMF/OVMF_VARS_4M.fd}"
 OVMF_VARS_LOCAL="${OVMF_VARS_LOCAL:-build/OVMF_VARS.fd}"
 
 if [ ! -f "$DISK" ]; then

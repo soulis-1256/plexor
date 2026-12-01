@@ -54,7 +54,7 @@ QOTA strictly separates **platform-independent QNX OTA logic (~80%)** from **har
 ```text
 .
 ├── Dockerfile                  # Reproducible Ubuntu 24.04 host build + QEMU/OVMF env (bind-mounts QNX SDP)
-├── Makefile                    # Single-command native and Docker build/test targets
+├── Makefile                    # Docker-only single-command build and QEMU test targets
 ├── SPEC.md                     # Architectural decisions, invariants, threat model, code standards
 ├── README.md                   # Quickstart and project overview
 ├── include/
@@ -160,7 +160,8 @@ In Milestone 1, `SLOT_A.EFI` and `SLOT_B.EFI` move out of the FAT32 `ESP` into *
 
 ## 7. Build Environment & Docker Strategy
 
-- **Host vs. Target Split:** QNX SDP 8.0.6 (`qcc`, `mkifs`, `mkqnx6fsimg`) compiles all QNX target artifacts. Non-QNX host tools (`clang`, `lld`, `mtools`, `dosfstools`, `parted`, `python3`, `qemu-system-x86_64`, `ovmf`) live inside a version-pinned **`Dockerfile`** (Ubuntu 24.04).
+- **Mandatory Containerized Toolchain:** All builds and QEMU verification tests run **exclusively** inside the version-pinned **`Dockerfile`** (Ubuntu 24.04 with `clang`, `lld`, `mtools`, `dosfstools`, `parted`, `openssl`, `python3`, `qemu-system-x86`, `ovmf`). Running `make` on the host transparently dispatches into Docker via `tools/docker-dev.sh`, eliminating distro-specific toolchain and OVMF path drift across Linux and WSL2.
+- **Host vs. Target Split:** QNX SDP 8.0.6 (`qcc`, `mkifs`, `mkqnx6fsimg`) compiles all QNX target artifacts inside the container using the host's read-only SDP mount.
 - **License / EULA Compliance:** Neither `~/qnx800` nor `~/.qnx` is ever copied into a Docker image or committed to Git. `tools/docker-dev.sh` bind-mounts both `~/qnx800` (`/opt/qnx800:ro`) and `~/.qnx` (`/opt/qnx-cfg-ro:ro`) strictly read-only at runtime, copies `~/.qnx` into an ephemeral container-local `/tmp/qnx-home/.qnx` so QNX license lockfiles never modify host state, maps the caller's UID/GID (zero root-owned artifacts), and passes `/dev/kvm` automatically when available (Linux and WSL2).
 - **Zero-Root QEMU:** Uses `-netdev user,hostfwd=...` — never requires `sudo`, `brctl`, `virbr0`, or host bridge configuration.
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# docker-dev.sh - Run QOTA builds and live QEMU tests inside a clean Docker container.
+# docker-dev.sh - Mandatory Docker runner for all QOTA builds and live QEMU tests.
 #
-# Bind-mounts your local QNX SDP 8.0 (read-only) and ~/.qnx license directory at runtime.
-# Works cleanly on CachyOS/Arch, Ubuntu, Fedora, and WSL2 (with automatic KVM passthrough).
+# Bind-mounts your local QNX SDP 8.0 (~/qnx800) and license config (~/.qnx) strictly
+# read-only at runtime. Works identically on Linux (Arch/CachyOS, Ubuntu, Fedora) and WSL2.
 set -euo pipefail
 
 IMAGE="${QOTA_DOCKER_IMAGE:-qota-dev:latest}"
@@ -10,6 +10,10 @@ QNX_SDP_DIR="${QNX_SDP_DIR:-$HOME/qnx800}"
 QNX_CFG_DIR="${QNX_CFG_DIR:-$HOME/.qnx}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+if ! command -v docker >/dev/null 2>&1; then
+    echo "ERROR: Docker is required to build and test QOTA (install Docker Engine or Docker Desktop + WSL2)." >&2
+    exit 1
+fi
 if [ ! -f "$QNX_SDP_DIR/qnxsdp-env.sh" ]; then
     echo "ERROR: QNX SDP not found at $QNX_SDP_DIR (set QNX_SDP_DIR=/path/to/qnx800)" >&2
     exit 1
@@ -17,6 +21,12 @@ fi
 if [ ! -d "$QNX_CFG_DIR" ]; then
     echo "ERROR: QNX config/license dir not found at $QNX_CFG_DIR (set QNX_CFG_DIR=/path/to/.qnx)" >&2
     exit 1
+fi
+
+# Auto-build the pinned container image on first run
+if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    echo "[qota] Docker image '$IMAGE' not found — building once from Dockerfile..."
+    docker build -t "$IMAGE" "$REPO_ROOT"
 fi
 
 DOCKER_ARGS=(
@@ -29,6 +39,13 @@ DOCKER_ARGS=(
     -v "${QNX_CFG_DIR}:/opt/qnx-cfg-ro:ro"
     -w /workspace
 )
+
+# Optional port forwarding (e.g. QOTA_DOCKER_PORTS="8000:8000 8080:8080")
+if [ -n "${QOTA_DOCKER_PORTS:-}" ]; then
+    for mapping in $QOTA_DOCKER_PORTS; do
+        DOCKER_ARGS+=(-p "$mapping")
+    done
+fi
 
 if [ -t 0 ] && [ -t 1 ]; then
     DOCKER_ARGS+=(-it)

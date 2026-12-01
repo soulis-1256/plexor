@@ -19,29 +19,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(ROOT, "build")
 META_TOOL = os.path.join(BUILD, "qota_meta_tool")
 
+if os.environ.get("QOTA_IN_DOCKER") != "1":
+    sys.exit("ERROR: m0_smoke_test.py must run inside the QOTA Docker container (use 'make smoke').")
 
-def _find_ovmf(env_var: str, candidates: list[str]) -> str:
-    override = os.environ.get(env_var)
-    if override and os.path.isfile(override):
-        return override
-    for path in candidates:
-        if os.path.isfile(path):
-            return path
-    raise FileNotFoundError(f"Could not find {env_var}; tried: {candidates}")
-
-
-OVMF_CODE = _find_ovmf("OVMF_CODE", [
-    "/usr/share/edk2/x64/OVMF_CODE.4m.fd",
-    "/usr/share/OVMF/OVMF_CODE_4M.fd",
-    "/usr/share/OVMF/OVMF_CODE.fd",
-    "/usr/share/edk2/ovmf/OVMF_CODE.fd",
-])
-OVMF_VARS_SRC = _find_ovmf("OVMF_VARS_SRC", [
-    "/usr/share/edk2/x64/OVMF_VARS.4m.fd",
-    "/usr/share/OVMF/OVMF_VARS_4M.fd",
-    "/usr/share/OVMF/OVMF_VARS.fd",
-    "/usr/share/edk2/ovmf/OVMF_VARS.fd",
-])
+OVMF_CODE = os.environ.get("OVMF_CODE", "/usr/share/OVMF/OVMF_CODE_4M.fd")
+OVMF_VARS_SRC = os.environ.get("OVMF_VARS_SRC", "/usr/share/OVMF/OVMF_VARS_4M.fd")
 
 
 def run_qemu_until(disk_img: str, markers: list[str], timeout_sec: float,

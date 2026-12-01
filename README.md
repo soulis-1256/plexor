@@ -9,28 +9,29 @@ A clean-room, QNX-native A/B operating-system updater, freestanding UEFI slot sw
 - Raw GPT ping-pong metadata partition (`OTA_META`) with monotonic sequence numbers and IEEE CRC32
 - Full A/B separation (`SLOT_A.EFI` + `ROOT_A`, `SLOT_B.EFI` + `ROOT_B`, persistent `DATA`)
 - Early-boot Intel `i6300esb` PCI hardware watchdog armed in UEFI **before** chainloading QNX on trial boots, with QNX userspace pet/commit/disarm (`qnx/wdt/qota_wdt.c`)
-- Automated live QEMU + OVMF verification (`make smoke` / `make docker-smoke`):
+- Automated live QEMU + OVMF verification (`make smoke`):
   1. Healthy Slot A cold boot + `ROOT_A` mount
   2. Deliberately hanging Slot B -> real `i6300esb` hardware reset -> automatic UEFI rollback to Slot A (~10s)
   3. Healthy Slot B trial boot -> QNX commit & hardware watchdog disarm (verified surviving past WDT window)
 
-## Quickstart (Recommended: Docker — Linux & WSL2)
+## Prerequisites (Docker Required)
 
-Your QNX SDP 8.0 (`~/qnx800`) and license (`~/.qnx`) are bind-mounted at runtime and **never** baked into the Docker image.
+All builds and live QEMU tests run exclusively inside the pinned QOTA Docker container (`Dockerfile`), eliminating host OS and package-version drift across Linux and Windows WSL2.
 
-```bash
-# 1. Build the reproducible host toolchain + QEMU/OVMF container (once)
-make docker-build
+1. **Docker** (Docker Engine on Linux, or Docker Desktop with WSL2 backend on Windows)
+2. **QNX SDP 8.0** installed locally at `~/qnx800` with your license in `~/.qnx` (override via `QNX_SDP_DIR` / `QNX_CFG_DIR`)
 
-# 2. Build all artifacts (UEFI, QNX IFSs, GPT disks) and run all live QEMU tests inside Docker
-make docker-smoke
-```
+Neither `~/qnx800` nor `~/.qnx` is ever copied into the Docker image — both are bind-mounted strictly read-only at runtime.
 
-## Quickstart (Native Linux Host)
+## Quickstart
 
-Requires `clang`, `lld`, `mtools`, `dosfstools`, `parted`, `python3`, `qemu-system-x86_64`, `ovmf`, and QNX SDP 8.0.6 in `~/qnx800`.
+Every `make` target automatically builds the container image on first run and executes inside Docker:
 
 ```bash
-make smoke          # Build everything + run all 3 live QEMU verification tests
-make run-hang       # Interactive QEMU boot (zero-root, OVMF + i6300esb)
+make smoke      # Build all artifacts + run all 3 live QEMU verification tests
+make run-hang   # Interactive QEMU boot (zero-root, OVMF + i6300esb, Ctrl-A X to exit)
+make run-good   # Interactive QEMU boot with healthy Slot B image
+make shell      # Open an interactive shell inside the pinned QOTA container
+make image      # Rebuild the Docker image after Dockerfile changes
+make clean      # Remove build/ artifacts
 ```
