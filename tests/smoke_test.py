@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Milestone 0 End-to-End QEMU Live Verification Suite
+QGuard End-to-End Live QEMU Verification Suite
 
 Tests against real QEMU + OVMF UEFI + Intel i6300esb PCI hardware watchdog:
   Test 1: Healthy Slot A boot + ROOT_A mount verification
   Test 2: Broken/hanging Slot B -> real i6300esb hardware reset -> automatic rollback to Slot A
-  Test 3: Healthy Slot A -> Slot B trial -> QNX userspace commit & WDT disarm -> stays alive past WDT timeout
+  Test 3: Healthy Slot A -> Slot B trial -> QNX userspace commit & WDT disarm -> survives past WDT timeout
 """
 
 import os
@@ -17,10 +17,10 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(ROOT, "build")
-META_TOOL = os.path.join(BUILD, "qota_meta_tool")
+META_TOOL = os.path.join(BUILD, "qguard-meta")
 
-if os.environ.get("QOTA_IN_DOCKER") != "1":
-    sys.exit("ERROR: m0_smoke_test.py must run inside the QOTA Docker container (use 'make smoke').")
+if os.environ.get("QGUARD_IN_DOCKER") != "1":
+    sys.exit("ERROR: smoke_test.py must run inside the QGuard Docker container (use 'make smoke').")
 
 OVMF_CODE = os.environ.get("OVMF_CODE", "/usr/share/OVMF/OVMF_CODE_4M.fd")
 OVMF_VARS_SRC = os.environ.get("OVMF_VARS_SRC", "/usr/share/OVMF/OVMF_VARS_4M.fd")
@@ -112,12 +112,12 @@ def run_qemu_until(disk_img: str, markers: list[str], timeout_sec: float,
 def test_1_healthy_slot_a() -> None:
     print("\n=== TEST 1: Healthy Slot A Cold Boot + ROOT_A Verification ===")
     disk = os.path.join(BUILD, "test1-slot-a.img")
-    shutil.copyfile(os.path.join(BUILD, "qota-disk-hang.img"), disk)
+    shutil.copyfile(os.path.join(BUILD, "qguard-disk-hang.img"), disk)
 
     log = run_qemu_until(
         disk,
         markers=[
-            "[QOTA-UEFI] QNX 8.0 A/B Boot Switcher",
+            "[QGUARD-UEFI] QNX 8.0 A/B Boot Switcher",
             "i6300esb PCI watchdog detected",
             "STATE=CONFIRMED -> booting Slot A",
             "[QNX-SLOT-A] Booting QNX Neutrino 8.0",
@@ -135,7 +135,7 @@ def test_1_healthy_slot_a() -> None:
 def test_2_hanging_slot_b_wdt_rollback() -> None:
     print("\n=== TEST 2: Broken/Hanging Slot B -> Real i6300esb WDT Reset -> Auto-Rollback to Slot A ===")
     disk = os.path.join(BUILD, "test2-rollback.img")
-    shutil.copyfile(os.path.join(BUILD, "qota-disk-hang.img"), disk)
+    shutil.copyfile(os.path.join(BUILD, "qguard-disk-hang.img"), disk)
 
     # Arm Trial Slot B with tries=1 and 6s hardware watchdog timeout
     subprocess.run([META_TOOL, "trial", disk, "B", "1", "6"], check=True)
@@ -168,9 +168,9 @@ def test_2_hanging_slot_b_wdt_rollback() -> None:
 def test_3_healthy_slot_b_trial_commit() -> None:
     print("\n=== TEST 3: Healthy Slot A -> Slot B Trial -> QNX Commit & WDT Disarm ===")
     disk = os.path.join(BUILD, "test3-commit-b.img")
-    shutil.copyfile(os.path.join(BUILD, "qota-disk-good.img"), disk)
+    shutil.copyfile(os.path.join(BUILD, "qguard-disk-good.img"), disk)
 
-    # Arm Trial Slot B with tries=1 and 6s WDT; hold 8s AFTER healthy boot to prove WDT was truly disarmed!
+    # Arm Trial Slot B with tries=1 and 6s WDT; hold 8s AFTER healthy boot to prove WDT was truly disarmed
     subprocess.run([META_TOOL, "trial", disk, "B", "1", "6"], check=True)
 
     log = run_qemu_until(
@@ -186,7 +186,7 @@ def test_3_healthy_slot_b_trial_commit() -> None:
         ],
         timeout_sec=35.0,
         hold_after_sec=8.0,
-        forbid_after="[QOTA-UEFI]",
+        forbid_after="[QGUARD-UEFI]",
     )
     with open(os.path.join(BUILD, "test3.log"), "w") as f:
         f.write(log)
@@ -202,7 +202,7 @@ def main() -> int:
         test_1_healthy_slot_a()
         test_2_hanging_slot_b_wdt_rollback()
         test_3_healthy_slot_b_trial_commit()
-        print("\nALL 3 MILESTONE 0 LIVE QEMU TESTS PASSED!")
+        print("\nALL 3 LIVE QEMU VERIFICATION TESTS PASSED!")
         return 0
     except Exception as exc:
         print(f"\nTEST FAILED: {exc}", file=sys.stderr)

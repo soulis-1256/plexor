@@ -1,10 +1,10 @@
 /*
- * bootx64.c - Freestanding UEFI A/B Slot Switcher for QNX 8.0
+ * bootx64.c - QGuard Freestanding UEFI A/B Slot Switcher for QNX 8.0
  *
  * Responsibilities:
  *   1. Locate Intel 6300ESB PCI hardware watchdog (8086:25AB) and check/clear
  *      whether the previous boot ended via hardware watchdog reset.
- *   2. Locate raw GPT partition OTA_META by unique partition GUID.
+ *   2. Locate raw GPT partition QGUARD_META by unique partition GUID.
  *   3. Read dual ping-pong metadata blocks (Copy 0 @ LBA 0, Copy 1 @ LBA 8),
  *      validating magic, version, bounds, and IEEE CRC32.
  *   4. Execute A/B state transition (trial decrement or automatic rollback),
@@ -14,7 +14,7 @@
  */
 
 #include "efi_min.h"
-#include "qota_meta.h"
+#include "qguard_meta.h"
 
 /* Freestanding memory helpers (clang may emit calls to memcpy/memset) */
 void *memset(void *dst, int c, size_t n)
@@ -176,7 +176,7 @@ static int i6300esb_arm(EFI_PCI_IO_PROTOCOL *pci, uint32_t timeout_sec)
 {
     if (!pci) return -1;
 
-    uint32_t preload = qota_i6300esb_preload_for_sec(timeout_sec);
+    uint32_t preload = qguard_i6300esb_preload_for_sec(timeout_sec);
 
     /* Ensure disabled first so 0 -> 1 transition cleanly starts stage 1 */
     UINT8 lock_dis = 0x00;
@@ -212,16 +212,16 @@ static int i6300esb_arm(EFI_PCI_IO_PROTOCOL *pci, uint32_t timeout_sec)
     return 0;
 }
 
-/* ---------- GPT OTA_META Partition Discovery & Ping-Pong I/O ---------- */
+/* ---------- GPT QGUARD_META Partition Discovery & Ping-Pong I/O ---------- */
 
 static uint16_t dp_node_len(const EFI_DEVICE_PATH_PROTOCOL *dp)
 {
     return (uint16_t)dp->Length[0] | ((uint16_t)dp->Length[1] << 8);
 }
 
-static EFI_BLOCK_IO_PROTOCOL *find_ota_meta_partition(EFI_BOOT_SERVICES *bs)
+static EFI_BLOCK_IO_PROTOCOL *find_meta_partition(EFI_BOOT_SERVICES *bs)
 {
-    static const uint8_t target_guid[16] = QOTA_META_PART_GUID_BYTES;
+    static const uint8_t target_guid[16] = QGUARD_META_PART_GUID_BYTES;
     EFI_HANDLE *handles = NULL;
     UINTN count = 0;
 
@@ -267,31 +267,31 @@ static EFI_BLOCK_IO_PROTOCOL *find_ota_meta_partition(EFI_BOOT_SERVICES *bs)
     return found;
 }
 
-static EFI_STATUS meta_read_copy(EFI_BLOCK_IO_PROTOCOL *bio, int copy_idx, qota_meta_t *out, uint8_t *io_buf)
+static EFI_STATUS meta_read_copy(EFI_BLOCK_IO_PROTOCOL *bio, int copy_idx, qguard_meta_t *out, uint8_t *io_buf)
 {
     UINT32 bs_bytes = bio->Media->BlockSize;
-    if (bs_bytes == 0 || (QOTA_META_BLOCK_SIZE % bs_bytes) != 0) {
+    if (bs_bytes == 0 || (QGUARD_META_BLOCK_SIZE % bs_bytes) != 0) {
         return EFI_UNSUPPORTED;
     }
-    EFI_LBA lba = (copy_idx == 0) ? (QOTA_META_COPY0_OFFSET / bs_bytes)
-                                  : (QOTA_META_COPY1_OFFSET / bs_bytes);
-    EFI_STATUS st = bio->ReadBlocks(bio, bio->Media->MediaId, lba, QOTA_META_BLOCK_SIZE, io_buf);
+    EFI_LBA lba = (copy_idx == 0) ? (QGUARD_META_COPY0_OFFSET / bs_bytes)
+                                  : (QGUARD_META_COPY1_OFFSET / bs_bytes);
+    EFI_STATUS st = bio->ReadBlocks(bio, bio->Media->MediaId, lba, QGUARD_META_BLOCK_SIZE, io_buf);
     if (EFI_ERROR(st)) return st;
-    memcpy(out, io_buf, sizeof(qota_meta_t));
+    memcpy(out, io_buf, sizeof(qguard_meta_t));
     return EFI_SUCCESS;
 }
 
-static EFI_STATUS meta_write_copy(EFI_BLOCK_IO_PROTOCOL *bio, int copy_idx, const qota_meta_t *in, uint8_t *io_buf)
+static EFI_STATUS meta_write_copy(EFI_BLOCK_IO_PROTOCOL *bio, int copy_idx, const qguard_meta_t *in, uint8_t *io_buf)
 {
     UINT32 bs_bytes = bio->Media->BlockSize;
-    if (bs_bytes == 0 || (QOTA_META_BLOCK_SIZE % bs_bytes) != 0) {
+    if (bs_bytes == 0 || (QGUARD_META_BLOCK_SIZE % bs_bytes) != 0) {
         return EFI_UNSUPPORTED;
     }
-    EFI_LBA lba = (copy_idx == 0) ? (QOTA_META_COPY0_OFFSET / bs_bytes)
-                                  : (QOTA_META_COPY1_OFFSET / bs_bytes);
-    memset(io_buf, 0, QOTA_META_BLOCK_SIZE);
-    memcpy(io_buf, in, sizeof(qota_meta_t));
-    EFI_STATUS st = bio->WriteBlocks(bio, bio->Media->MediaId, lba, QOTA_META_BLOCK_SIZE, io_buf);
+    EFI_LBA lba = (copy_idx == 0) ? (QGUARD_META_COPY0_OFFSET / bs_bytes)
+                                  : (QGUARD_META_COPY1_OFFSET / bs_bytes);
+    memset(io_buf, 0, QGUARD_META_BLOCK_SIZE);
+    memcpy(io_buf, in, sizeof(qguard_meta_t));
+    EFI_STATUS st = bio->WriteBlocks(bio, bio->Media->MediaId, lba, QGUARD_META_BLOCK_SIZE, io_buf);
     if (EFI_ERROR(st)) return st;
     if (bio->FlushBlocks) {
         bio->FlushBlocks(bio);
@@ -431,7 +431,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     gConOut = SystemTable->ConOut;
 
     puts_ascii("\n========================================================\n");
-    puts_ascii("[QOTA-UEFI] QNX 8.0 A/B Boot Switcher v0.1\n");
+    puts_ascii("[QGUARD-UEFI] QNX 8.0 A/B Boot Switcher v0.1\n");
     puts_ascii("========================================================\n");
 
     /* 1. Locate Intel 6300ESB PCI hardware watchdog */
@@ -439,25 +439,25 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     int prev_wdt_reset = 0;
     if (wdt_pci) {
         prev_wdt_reset = i6300esb_check_and_clear_prev_reset(wdt_pci);
-        puts_ascii("[QOTA-UEFI] i6300esb PCI watchdog detected (8086:25AB)");
+        puts_ascii("[QGUARD-UEFI] i6300esb PCI watchdog detected (8086:25AB)");
         if (prev_wdt_reset) {
             puts_ascii(" [PREVIOUS BOOT TRIGGERED WDT RESET!]");
         }
         puts_ascii("\n");
     } else {
-        puts_ascii("[QOTA-UEFI] WARNING: i6300esb PCI watchdog not found!\n");
+        puts_ascii("[QGUARD-UEFI] WARNING: i6300esb PCI watchdog not found!\n");
     }
 
     /* 2. Allocate 4 KiB scratch buffer for ping-pong Block I/O */
     uint8_t *io_buf = NULL;
-    if (EFI_ERROR(bs->AllocatePool(EfiLoaderData, QOTA_META_BLOCK_SIZE, (void **)&io_buf)) || !io_buf) {
-        puts_ascii("[QOTA-UEFI] FATAL: AllocatePool failed\n");
+    if (EFI_ERROR(bs->AllocatePool(EfiLoaderData, QGUARD_META_BLOCK_SIZE, (void **)&io_buf)) || !io_buf) {
+        puts_ascii("[QGUARD-UEFI] FATAL: AllocatePool failed\n");
         return EFI_LOAD_ERROR;
     }
 
-    /* 3. Locate raw GPT OTA_META partition & read both ping-pong copies */
-    EFI_BLOCK_IO_PROTOCOL *meta_bio = find_ota_meta_partition(bs);
-    qota_meta_t c0, c1, meta;
+    /* 3. Locate raw GPT QGUARD_META partition & read both ping-pong copies */
+    EFI_BLOCK_IO_PROTOCOL *meta_bio = find_meta_partition(bs);
+    qguard_meta_t c0, c1, meta;
     memset(&c0, 0, sizeof(c0));
     memset(&c1, 0, sizeof(c1));
     memset(&meta, 0, sizeof(meta));
@@ -466,18 +466,18 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     if (meta_bio) {
         meta_read_copy(meta_bio, 0, &c0, io_buf);
         meta_read_copy(meta_bio, 1, &c1, io_buf);
-        active_copy = qota_meta_select(&c0, &c1);
-        puts_ascii("[QOTA-UEFI] OTA_META partition found (copy0=");
-        puts_ascii(qota_meta_is_valid(&c0) ? "OK" : "BAD");
+        active_copy = qguard_meta_select(&c0, &c1);
+        puts_ascii("[QGUARD-UEFI] QGUARD_META partition found (copy0=");
+        puts_ascii(qguard_meta_is_valid(&c0) ? "OK" : "BAD");
         puts_ascii(" seq=");
         put_u64(c0.seq);
         puts_ascii(", copy1=");
-        puts_ascii(qota_meta_is_valid(&c1) ? "OK" : "BAD");
+        puts_ascii(qguard_meta_is_valid(&c1) ? "OK" : "BAD");
         puts_ascii(" seq=");
         put_u64(c1.seq);
         puts_ascii(")\n");
     } else {
-        puts_ascii("[QOTA-UEFI] WARNING: OTA_META partition not found; defaulting to Slot A\n");
+        puts_ascii("[QGUARD-UEFI] WARNING: QGUARD_META partition not found; defaulting to Slot A\n");
     }
 
     if (active_copy == 0) {
@@ -485,14 +485,14 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     } else if (active_copy == 1) {
         meta = c1;
     } else {
-        meta.magic = QOTA_META_MAGIC;
-        meta.version = QOTA_META_VERSION;
+        meta.magic = QGUARD_META_MAGIC;
+        meta.version = QGUARD_META_VERSION;
         meta.seq = 0;
-        meta.active_slot = QOTA_SLOT_A;
-        meta.pending_slot = QOTA_SLOT_A;
-        meta.state = QOTA_STATE_CONFIRMED;
+        meta.active_slot = QGUARD_SLOT_A;
+        meta.pending_slot = QGUARD_SLOT_A;
+        meta.state = QGUARD_STATE_CONFIRMED;
         meta.tries_left = 0;
-        meta.wdt_timeout_sec = QOTA_DEFAULT_WDT_SEC;
+        meta.wdt_timeout_sec = QGUARD_DEFAULT_WDT_SEC;
     }
 
     /* 4. Execute A/B state transition */
@@ -500,15 +500,15 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     int arm_watchdog = 0;
     int dirty = 0;
 
-    if (meta.state == QOTA_STATE_TRIAL) {
+    if (meta.state == QGUARD_STATE_TRIAL) {
         if (meta.tries_left > 0) {
             meta.tries_left--;
-            meta.last_boot_flags = QOTA_LBF_TRIAL_BOOT | (prev_wdt_reset ? QOTA_LBF_WDT_RESET_SEEN : 0u);
+            meta.last_boot_flags = QGUARD_LBF_TRIAL_BOOT | (prev_wdt_reset ? QGUARD_LBF_WDT_RESET_SEEN : 0u);
             target_slot = meta.pending_slot;
             arm_watchdog = 1;
             dirty = 1;
-            puts_ascii("[QOTA-UEFI] STATE=TRIAL -> booting Slot ");
-            puts_ascii(target_slot == QOTA_SLOT_A ? "A" : "B");
+            puts_ascii("[QGUARD-UEFI] STATE=TRIAL -> booting Slot ");
+            puts_ascii(target_slot == QGUARD_SLOT_A ? "A" : "B");
             puts_ascii(" (tries_left now=");
             put_u64(meta.tries_left);
             puts_ascii(", wdt=");
@@ -516,26 +516,26 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             puts_ascii("s)\n");
         } else {
             /* All trial attempts exhausted -> automatic rollback to confirmed active_slot */
-            meta.state = QOTA_STATE_ROLLBACK;
+            meta.state = QGUARD_STATE_ROLLBACK;
             meta.rollback_count++;
-            meta.last_boot_flags = QOTA_LBF_ROLLBACK_EVENT | (prev_wdt_reset ? QOTA_LBF_WDT_RESET_SEEN : 0u);
+            meta.last_boot_flags = QGUARD_LBF_ROLLBACK_EVENT | (prev_wdt_reset ? QGUARD_LBF_WDT_RESET_SEEN : 0u);
             target_slot = meta.active_slot;
             dirty = 1;
-            puts_ascii("[QOTA-UEFI] *** TRIAL EXHAUSTED -> AUTOMATIC ROLLBACK TO SLOT ");
-            puts_ascii(target_slot == QOTA_SLOT_A ? "A" : "B");
+            puts_ascii("[QGUARD-UEFI] *** TRIAL EXHAUSTED -> AUTOMATIC ROLLBACK TO SLOT ");
+            puts_ascii(target_slot == QGUARD_SLOT_A ? "A" : "B");
             puts_ascii(" (rollback_count=");
             put_u64(meta.rollback_count);
             puts_ascii(") ***\n");
         }
     } else {
         target_slot = meta.active_slot;
-        if (meta.flags & QOTA_FLAG_ALWAYS_WDT) {
+        if (meta.flags & QGUARD_FLAG_ALWAYS_WDT) {
             arm_watchdog = 1;
         }
-        puts_ascii("[QOTA-UEFI] STATE=");
-        puts_ascii(meta.state == QOTA_STATE_CONFIRMED ? "CONFIRMED" : "ROLLBACK");
+        puts_ascii("[QGUARD-UEFI] STATE=");
+        puts_ascii(meta.state == QGUARD_STATE_CONFIRMED ? "CONFIRMED" : "ROLLBACK");
         puts_ascii(" -> booting Slot ");
-        puts_ascii(target_slot == QOTA_SLOT_A ? "A" : "B");
+        puts_ascii(target_slot == QGUARD_SLOT_A ? "A" : "B");
         puts_ascii(" (seq=");
         put_u64(meta.seq);
         puts_ascii(", rollbacks=");
@@ -547,9 +547,9 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     if (dirty && meta_bio) {
         int write_copy = (active_copy == 0) ? 1 : 0;
         meta.seq++;
-        meta.crc32 = qota_meta_compute_crc(&meta);
+        meta.crc32 = qguard_meta_compute_crc(&meta);
         EFI_STATUS wst = meta_write_copy(meta_bio, write_copy, &meta, io_buf);
-        puts_ascii("[QOTA-UEFI] Wrote ping-pong copy ");
+        puts_ascii("[QGUARD-UEFI] Wrote ping-pong copy ");
         put_u64((uint64_t)write_copy);
         puts_ascii(" seq=");
         put_u64(meta.seq);
@@ -561,11 +561,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     /* 5. Arm hardware watchdog BEFORE LoadImage/StartImage on trial boots */
     if (arm_watchdog) {
         if (i6300esb_arm(wdt_pci, meta.wdt_timeout_sec) == 0) {
-            puts_ascii("[QOTA-UEFI] Armed i6300esb hardware watchdog (");
+            puts_ascii("[QGUARD-UEFI] Armed i6300esb hardware watchdog (");
             put_u64(meta.wdt_timeout_sec);
             puts_ascii("s) BEFORE QNX chainload\n");
         } else {
-            puts_ascii("[QOTA-UEFI] ERROR: Failed to arm i6300esb watchdog!\n");
+            puts_ascii("[QGUARD-UEFI] ERROR: Failed to arm i6300esb watchdog!\n");
         }
     }
 
@@ -573,14 +573,14 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     EFI_LOADED_IMAGE_PROTOCOL *loaded = NULL;
     EFI_STATUS st = bs->HandleProtocol(ImageHandle, &gEfiLoadedImageProtocolGuid, (void **)&loaded);
     if (EFI_ERROR(st) || !loaded) {
-        puts_ascii("[QOTA-UEFI] FATAL: LoadedImage protocol unavailable\n");
+        puts_ascii("[QGUARD-UEFI] FATAL: LoadedImage protocol unavailable\n");
         return st;
     }
 
-    CHAR16 *slot_path = (target_slot == QOTA_SLOT_A) ? L"\\EFI\\QNX\\SLOT_A.EFI"
-                                                     : L"\\EFI\\QNX\\SLOT_B.EFI";
-    puts_ascii("[QOTA-UEFI] Chainloading ");
-    puts_ascii(target_slot == QOTA_SLOT_A ? "\\EFI\\QNX\\SLOT_A.EFI" : "\\EFI\\QNX\\SLOT_B.EFI");
+    CHAR16 *slot_path = (target_slot == QGUARD_SLOT_A) ? L"\\EFI\\QNX\\SLOT_A.EFI"
+                                                       : L"\\EFI\\QNX\\SLOT_B.EFI";
+    puts_ascii("[QGUARD-UEFI] Chainloading ");
+    puts_ascii(target_slot == QGUARD_SLOT_A ? "\\EFI\\QNX\\SLOT_A.EFI" : "\\EFI\\QNX\\SLOT_B.EFI");
     puts_ascii(" (switcher ImageBase=");
     put_hex64((uint64_t)(uintptr_t)loaded->ImageBase);
     puts_ascii(")\n");
@@ -589,7 +589,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     bs->HandleProtocol(loaded->DeviceHandle, &gEfiDevicePathProtocolGuid, (void **)&esp_dp);
     EFI_DEVICE_PATH_PROTOCOL *child_dp = build_child_device_path(bs, esp_dp, slot_path);
     if (!child_dp) {
-        puts_ascii("[QOTA-UEFI] ERROR: Failed to build child device path\n");
+        puts_ascii("[QGUARD-UEFI] ERROR: Failed to build child device path\n");
         if (arm_watchdog) {
             for (;;) { bs->Stall(500000); }
         }
@@ -601,14 +601,14 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     st = bs->LoadImage(FALSE, ImageHandle, child_dp, NULL, 0, &child_handle);
     if (EFI_ERROR(st)) {
         /* Fallback: try loading via SimpleFileSystem buffer with NULL DevicePath */
-        puts_ascii("[QOTA-UEFI] Direct LoadImage returned ");
+        puts_ascii("[QGUARD-UEFI] Direct LoadImage returned ");
         put_hex64(st);
         puts_ascii(", trying buffer fallback...\n");
         void *img_buf = NULL;
         UINTN img_size = 0;
         st = load_esp_file(bs, loaded->DeviceHandle, slot_path, &img_buf, &img_size);
         if (!EFI_ERROR(st)) {
-            puts_ascii("[QOTA-UEFI] Read EFI file size=");
+            puts_ascii("[QGUARD-UEFI] Read EFI file size=");
             put_u64(img_size);
             puts_ascii(" buf=");
             put_hex64((uint64_t)(uintptr_t)img_buf);
@@ -618,22 +618,22 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         }
     }
     if (EFI_ERROR(st)) {
-        puts_ascii("[QOTA-UEFI] ERROR: LoadImage failed: ");
+        puts_ascii("[QGUARD-UEFI] ERROR: LoadImage failed: ");
         put_hex64(st);
         puts_ascii("\n");
         if (arm_watchdog) {
-            puts_ascii("[QOTA-UEFI] Halting for hardware watchdog reset -> rollback...\n");
+            puts_ascii("[QGUARD-UEFI] Halting for hardware watchdog reset -> rollback...\n");
             for (;;) { bs->Stall(500000); }
         }
         return st;
     }
 
     st = bs->StartImage(child_handle, NULL, NULL);
-    puts_ascii("[QOTA-UEFI] ERROR: StartImage returned unexpectedly: ");
+    puts_ascii("[QGUARD-UEFI] ERROR: StartImage returned unexpectedly: ");
     put_hex64(st);
     puts_ascii("\n");
     if (arm_watchdog) {
-        puts_ascii("[QOTA-UEFI] Halting for hardware watchdog reset -> rollback...\n");
+        puts_ascii("[QGUARD-UEFI] Halting for hardware watchdog reset -> rollback...\n");
         for (;;) { bs->Stall(500000); }
     }
     return st;

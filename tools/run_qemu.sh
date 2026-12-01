@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Zero-root, reproducible QEMU launcher for QNX 8.0 UEFI A/B OTA with real i6300esb hardware watchdog.
-# Runs inside the pinned QOTA Docker container (OVMF paths guaranteed by Dockerfile).
+# Zero-root, reproducible QEMU launcher for QGuard (QNX 8.0 UEFI A/B + i6300esb hardware watchdog).
+# Runs inside the pinned QGuard Docker container (OVMF paths guaranteed by Dockerfile).
 set -euo pipefail
 
-if [ "${QOTA_IN_DOCKER:-0}" != "1" ]; then
-    echo "ERROR: run_qemu.sh must be executed inside the QOTA Docker container (use 'make run-hang' / 'make smoke')." >&2
+if [ "${QGUARD_IN_DOCKER:-0}" != "1" ]; then
+    echo "ERROR: run_qemu.sh must be executed inside the QGuard Docker container (use 'make run-hang' / 'make smoke')." >&2
     exit 1
 fi
 
-DISK="${1:-build/qota-disk-hang.img}"
+DISK="${1:-build/qguard-disk-hang.img}"
 OVMF_CODE="${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}"
 OVMF_VARS_SRC="${OVMF_VARS_SRC:-/usr/share/OVMF/OVMF_VARS_4M.fd}"
 OVMF_VARS_LOCAL="${OVMF_VARS_LOCAL:-build/OVMF_VARS.fd}"
 
 if [ ! -f "$DISK" ]; then
-    echo "ERROR: Disk image not found: $DISK (run 'make disk' first)" >&2
+    echo "ERROR: Disk image not found: $DISK (run 'make disk-hang' first)" >&2
     exit 1
 fi
 

@@ -1,13 +1,13 @@
 /*
- * qota_wdt.c - QNX 8.0 target utility for Intel 6300ESB PCI hardware watchdog
- *              and OTA_META raw GPT ping-pong metadata management.
+ * qguard_wdt.c - QNX 8.0 target utility for Intel 6300ESB PCI hardware watchdog
+ *                and QGUARD_META raw GPT ping-pong metadata management.
  *
  * Commands:
- *   qota_wdt status          - Show i6300esb hardware state & OTA_META copies
- *   qota_wdt pet             - Pet/reload i6300esb hardware watchdog
- *   qota_wdt disarm          - Disarm i6300esb hardware watchdog
- *   qota_wdt commit <A|B>    - Confirm slot in OTA_META (ping-pong) & disarm WDT
- *   qota_wdt trial <A|B> [tries] [wdt_sec] - Stage trial boot in OTA_META
+ *   qguard-wdt status          - Show i6300esb hardware state & QGUARD_META copies
+ *   qguard-wdt pet             - Pet/reload i6300esb hardware watchdog
+ *   qguard-wdt disarm          - Disarm i6300esb hardware watchdog
+ *   qguard-wdt commit <A|B>    - Confirm slot in QGUARD_META (ping-pong) & disarm WDT
+ *   qguard-wdt trial <A|B> [tries] [wdt_sec] - Stage trial boot in QGUARD_META
  */
 
 #include <stdio.h>
@@ -22,7 +22,7 @@
 #include <hw/inout.h>
 #include <pci/pci.h>
 
-#include "qota_meta.h"
+#include "qguard_meta.h"
 
 /*
  * Exact 8-bit / 16-bit x86 PCI Configuration Mechanism #1 helpers.
@@ -73,14 +73,14 @@ static int esb_open(esb_wdt_t *w)
 
     w->bdf = pci_device_find(0, I6300ESB_PCI_VID, I6300ESB_PCI_DID, PCI_CCODE_ANY);
     if (w->bdf == PCI_BDF_NONE) {
-        fprintf(stderr, "[qota_wdt] i6300esb PCI device (8086:25AB) not found\n");
+        fprintf(stderr, "[qguard-wdt] i6300esb PCI device (8086:25AB) not found\n");
         return -1;
     }
 
     pci_err_t err = PCI_ERR_OK;
     w->hdl = pci_device_attach(w->bdf, pci_attachFlags_DEFAULT, &err);
     if (w->hdl == NULL) {
-        fprintf(stderr, "[qota_wdt] pci_device_attach failed: %s\n", pci_strerror(err));
+        fprintf(stderr, "[qguard-wdt] pci_device_attach failed: %s\n", pci_strerror(err));
         return -1;
     }
 
@@ -88,7 +88,7 @@ static int esb_open(esb_wdt_t *w)
     int_t nba = 6;
     err = pci_device_read_ba(w->hdl, &nba, ba, pci_reqType_e_UNSPECIFIED);
     if (err != PCI_ERR_OK || nba < 1) {
-        fprintf(stderr, "[qota_wdt] pci_device_read_ba failed: %s\n", pci_strerror(err));
+        fprintf(stderr, "[qguard-wdt] pci_device_read_ba failed: %s\n", pci_strerror(err));
         pci_device_detach(w->hdl);
         return -1;
     }
@@ -103,7 +103,7 @@ static int esb_open(esb_wdt_t *w)
         }
     }
     if (phys == 0 || sz == 0) {
-        fprintf(stderr, "[qota_wdt] No valid MMIO BAR0 on i6300esb\n");
+        fprintf(stderr, "[qguard-wdt] No valid MMIO BAR0 on i6300esb\n");
         pci_device_detach(w->hdl);
         return -1;
     }
@@ -162,7 +162,7 @@ static int esb_disarm(esb_wdt_t *w)
     esb_cfg_wr8(w->bdf, I6300ESB_LOCK_REG, 0x00);
     uint8_t verify = esb_cfg_rd8(w->bdf, I6300ESB_LOCK_REG);
     if ((verify & I6300ESB_LOCK_ENABLE) != 0) {
-        fprintf(stderr, "[qota_wdt] Failed to disarm i6300esb (lock=0x%02x)\n", verify);
+        fprintf(stderr, "[qguard-wdt] Failed to disarm i6300esb (lock=0x%02x)\n", verify);
         return -1;
     }
     return 0;
@@ -173,7 +173,7 @@ static void esb_print_status(esb_wdt_t *w)
     uint16_t cfg = esb_cfg_rd16(w->bdf, I6300ESB_CONFIG_REG);
     uint8_t lock = esb_cfg_rd8(w->bdf, I6300ESB_LOCK_REG);
     uint16_t reload = esb_read16(w, I6300ESB_MMIO_RELOAD);
-    printf("[qota_wdt] i6300esb: enabled=%u locked=%u reboot_en=%u prev_wdt_reset=%u (cfg=0x%04x lock=0x%02x reload=0x%04x)\n",
+    printf("[qguard-wdt] i6300esb: enabled=%u locked=%u reboot_en=%u prev_wdt_reset=%u (cfg=0x%04x lock=0x%02x reload=0x%04x)\n",
            (lock & I6300ESB_LOCK_ENABLE) ? 1u : 0u,
            (lock & I6300ESB_LOCK_LOCKED) ? 1u : 0u,
            (cfg & I6300ESB_CFG_REBOOT_DIS) ? 0u : 1u,
@@ -181,19 +181,19 @@ static void esb_print_status(esb_wdt_t *w)
            cfg, lock, reload);
 }
 
-/* ---------- Raw GPT OTA_META Partition Access on /dev/hd0 ---------- */
+/* ---------- Raw GPT QGUARD_META Partition Access on /dev/hd0 ---------- */
 
 static const char *state_str(uint8_t s)
 {
     switch (s) {
-    case QOTA_STATE_CONFIRMED: return "CONFIRMED";
-    case QOTA_STATE_TRIAL:     return "TRIAL";
-    case QOTA_STATE_ROLLBACK:  return "ROLLBACK";
-    default:                   return "UNKNOWN";
+    case QGUARD_STATE_CONFIRMED: return "CONFIRMED";
+    case QGUARD_STATE_TRIAL:     return "TRIAL";
+    case QGUARD_STATE_ROLLBACK:  return "ROLLBACK";
+    default:                     return "UNKNOWN";
     }
 }
 
-static int find_ota_meta_lba(int fd, uint64_t *out_first_lba)
+static int find_meta_lba(int fd, uint64_t *out_first_lba)
 {
     uint8_t hdr[512];
     if (pread(fd, hdr, sizeof(hdr), 512) != (ssize_t)sizeof(hdr)) {
@@ -201,7 +201,7 @@ static int find_ota_meta_lba(int fd, uint64_t *out_first_lba)
         return -1;
     }
     if (memcmp(hdr, "EFI PART", 8) != 0) {
-        fprintf(stderr, "[qota_wdt] /dev/hd0 does not contain a GPT header\n");
+        fprintf(stderr, "[qguard-wdt] /dev/hd0 does not contain a GPT header\n");
         return -1;
     }
 
@@ -212,7 +212,7 @@ static int find_ota_meta_lba(int fd, uint64_t *out_first_lba)
     memcpy(&num_entries, hdr + 80, 4);
     memcpy(&entry_size, hdr + 84, 4);
     if (entry_size != 128 || num_entries == 0 || num_entries > 128) {
-        fprintf(stderr, "[qota_wdt] Unexpected GPT layout (entries=%u size=%u)\n", num_entries, entry_size);
+        fprintf(stderr, "[qguard-wdt] Unexpected GPT layout (entries=%u size=%u)\n", num_entries, entry_size);
         return -1;
     }
 
@@ -228,8 +228,8 @@ static int find_ota_meta_lba(int fd, uint64_t *out_first_lba)
         return -1;
     }
 
-    static const uint8_t target_part_guid[16] = QOTA_META_PART_GUID_BYTES;
-    static const uint8_t target_type_guid[16] = QOTA_META_TYPE_GUID_BYTES;
+    static const uint8_t target_part_guid[16] = QGUARD_META_PART_GUID_BYTES;
+    static const uint8_t target_type_guid[16] = QGUARD_META_TYPE_GUID_BYTES;
 
     int found = -1;
     for (uint32_t i = 0; i < num_entries; i++) {
@@ -244,21 +244,21 @@ static int find_ota_meta_lba(int fd, uint64_t *out_first_lba)
     }
     free(entries);
     if (found != 0) {
-        fprintf(stderr, "[qota_wdt] OTA_META partition not found in GPT\n");
+        fprintf(stderr, "[qguard-wdt] QGUARD_META partition not found in GPT\n");
     }
     return found;
 }
 
-static int meta_read_both(int fd, uint64_t base_lba, qota_meta_t *c0, qota_meta_t *c1)
+static int meta_read_both(int fd, uint64_t base_lba, qguard_meta_t *c0, qguard_meta_t *c1)
 {
-    uint8_t buf[QOTA_META_BLOCK_SIZE];
-    if (pread(fd, buf, sizeof(buf), (off_t)(base_lba * 512ULL + QOTA_META_COPY0_OFFSET)) != (ssize_t)sizeof(buf)) {
+    uint8_t buf[QGUARD_META_BLOCK_SIZE];
+    if (pread(fd, buf, sizeof(buf), (off_t)(base_lba * 512ULL + QGUARD_META_COPY0_OFFSET)) != (ssize_t)sizeof(buf)) {
         perror("pread(copy0)");
         return -1;
     }
     memcpy(c0, buf, sizeof(*c0));
 
-    if (pread(fd, buf, sizeof(buf), (off_t)(base_lba * 512ULL + QOTA_META_COPY1_OFFSET)) != (ssize_t)sizeof(buf)) {
+    if (pread(fd, buf, sizeof(buf), (off_t)(base_lba * 512ULL + QGUARD_META_COPY1_OFFSET)) != (ssize_t)sizeof(buf)) {
         perror("pread(copy1)");
         return -1;
     }
@@ -266,12 +266,12 @@ static int meta_read_both(int fd, uint64_t base_lba, qota_meta_t *c0, qota_meta_
     return 0;
 }
 
-static int meta_write_copy(int fd, uint64_t base_lba, int copy_idx, const qota_meta_t *m)
+static int meta_write_copy(int fd, uint64_t base_lba, int copy_idx, const qguard_meta_t *m)
 {
-    uint8_t buf[QOTA_META_BLOCK_SIZE];
+    uint8_t buf[QGUARD_META_BLOCK_SIZE];
     memset(buf, 0, sizeof(buf));
     memcpy(buf, m, sizeof(*m));
-    off_t off = (off_t)(base_lba * 512ULL + (copy_idx == 0 ? QOTA_META_COPY0_OFFSET : QOTA_META_COPY1_OFFSET));
+    off_t off = (off_t)(base_lba * 512ULL + (copy_idx == 0 ? QGUARD_META_COPY0_OFFSET : QGUARD_META_COPY1_OFFSET));
     if (pwrite(fd, buf, sizeof(buf), off) != (ssize_t)sizeof(buf)) {
         perror("pwrite(meta)");
         return -1;
@@ -285,8 +285,8 @@ static int meta_write_copy(int fd, uint64_t base_lba, int copy_idx, const qota_m
 static int parse_slot(const char *s)
 {
     if (!s) return -1;
-    if (s[0] == 'A' || s[0] == 'a' || s[0] == '0') return QOTA_SLOT_A;
-    if (s[0] == 'B' || s[0] == 'b' || s[0] == '1') return QOTA_SLOT_B;
+    if (s[0] == 'A' || s[0] == 'a' || s[0] == '0') return QGUARD_SLOT_A;
+    if (s[0] == 'B' || s[0] == 'b' || s[0] == '1') return QGUARD_SLOT_B;
     return -1;
 }
 
@@ -304,7 +304,7 @@ int main(int argc, char **argv)
         esb_wdt_t w;
         if (esb_open(&w) != 0) return 1;
         esb_pet(&w);
-        printf("[qota_wdt] Petted i6300esb hardware watchdog\n");
+        printf("[qguard-wdt] Petted i6300esb hardware watchdog\n");
         esb_close(&w);
         return 0;
     }
@@ -313,7 +313,7 @@ int main(int argc, char **argv)
         esb_wdt_t w;
         if (esb_open(&w) != 0) return 1;
         int rc = esb_disarm(&w);
-        if (rc == 0) printf("[qota_wdt] Disarmed i6300esb hardware watchdog\n");
+        if (rc == 0) printf("[qguard-wdt] Disarmed i6300esb hardware watchdog\n");
         esb_close(&w);
         return rc != 0 ? 1 : 0;
     }
@@ -325,17 +325,17 @@ int main(int argc, char **argv)
     }
 
     uint64_t meta_lba = 0;
-    if (find_ota_meta_lba(fd, &meta_lba) != 0) {
+    if (find_meta_lba(fd, &meta_lba) != 0) {
         close(fd);
         return 1;
     }
 
-    qota_meta_t c0, c1;
+    qguard_meta_t c0, c1;
     if (meta_read_both(fd, meta_lba, &c0, &c1) != 0) {
         close(fd);
         return 1;
     }
-    int sel = qota_meta_select(&c0, &c1);
+    int sel = qguard_meta_select(&c0, &c1);
 
     if (strcmp(cmd, "status") == 0) {
         esb_wdt_t w;
@@ -343,16 +343,16 @@ int main(int argc, char **argv)
             esb_print_status(&w);
             esb_close(&w);
         }
-        printf("[qota_wdt] OTA_META @ LBA %llu (authoritative copy=%d)\n",
+        printf("[qguard-wdt] QGUARD_META @ LBA %llu (authoritative copy=%d)\n",
                (unsigned long long)meta_lba, sel);
-        qota_meta_t *arr[2] = { &c0, &c1 };
+        qguard_meta_t *arr[2] = { &c0, &c1 };
         for (int i = 0; i < 2; i++) {
-            qota_meta_t *m = arr[i];
+            qguard_meta_t *m = arr[i];
             printf("  copy[%d]: %s seq=%llu active=%c pending=%c state=%s tries=%u wdt=%us rollbacks=%u lbf=0x%x\n",
-                   i, qota_meta_is_valid(m) ? "VALID" : "INVALID",
+                   i, qguard_meta_is_valid(m) ? "VALID" : "INVALID",
                    (unsigned long long)m->seq,
-                   m->active_slot == QOTA_SLOT_A ? 'A' : 'B',
-                   m->pending_slot == QOTA_SLOT_A ? 'A' : 'B',
+                   m->active_slot == QGUARD_SLOT_A ? 'A' : 'B',
+                   m->pending_slot == QGUARD_SLOT_A ? 'A' : 'B',
                    state_str(m->state), m->tries_left, m->wdt_timeout_sec,
                    m->rollback_count, m->last_boot_flags);
         }
@@ -360,12 +360,12 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    qota_meta_t cur = (sel == 0) ? c0 : c1;
+    qguard_meta_t cur = (sel == 0) ? c0 : c1;
     if (sel < 0) {
         memset(&cur, 0, sizeof(cur));
-        cur.magic = QOTA_META_MAGIC;
-        cur.version = QOTA_META_VERSION;
-        cur.wdt_timeout_sec = QOTA_DEFAULT_WDT_SEC;
+        cur.magic = QGUARD_META_MAGIC;
+        cur.version = QGUARD_META_VERSION;
+        cur.wdt_timeout_sec = QGUARD_DEFAULT_WDT_SEC;
     }
     int target_copy = (sel == 0) ? 1 : 0;
 
@@ -383,22 +383,22 @@ int main(int argc, char **argv)
             esb_disarm(&w);
             esb_close(&w);
         }
-        if (cur.state != QOTA_STATE_CONFIRMED || cur.active_slot != (uint8_t)slot) {
+        if (cur.state != QGUARD_STATE_CONFIRMED || cur.active_slot != (uint8_t)slot) {
             cur.seq++;
             cur.active_slot = (uint8_t)slot;
             cur.pending_slot = (uint8_t)slot;
-            cur.state = QOTA_STATE_CONFIRMED;
+            cur.state = QGUARD_STATE_CONFIRMED;
             cur.tries_left = 0;
-            cur.crc32 = qota_meta_compute_crc(&cur);
+            cur.crc32 = qguard_meta_compute_crc(&cur);
             if (meta_write_copy(fd, meta_lba, target_copy, &cur) != 0) {
                 close(fd);
                 return 1;
             }
-            printf("[qota_wdt] COMMITTED Slot %c -> wrote ping-pong copy[%d] seq=%llu (WDT disarmed)\n",
-                   slot == QOTA_SLOT_A ? 'A' : 'B', target_copy, (unsigned long long)cur.seq);
+            printf("[qguard-wdt] COMMITTED Slot %c -> wrote ping-pong copy[%d] seq=%llu (WDT disarmed)\n",
+                   slot == QGUARD_SLOT_A ? 'A' : 'B', target_copy, (unsigned long long)cur.seq);
         } else {
-            printf("[qota_wdt] Slot %c already CONFIRMED (seq=%llu, WDT disarmed)\n",
-                   slot == QOTA_SLOT_A ? 'A' : 'B', (unsigned long long)cur.seq);
+            printf("[qguard-wdt] Slot %c already CONFIRMED (seq=%llu, WDT disarmed)\n",
+                   slot == QGUARD_SLOT_A ? 'A' : 'B', (unsigned long long)cur.seq);
         }
         close(fd);
         return 0;
@@ -411,22 +411,22 @@ int main(int argc, char **argv)
             close(fd);
             return 1;
         }
-        uint8_t tries = (argc >= 4) ? (uint8_t)atoi(argv[3]) : QOTA_DEFAULT_TRIES;
+        uint8_t tries = (argc >= 4) ? (uint8_t)atoi(argv[3]) : QGUARD_DEFAULT_TRIES;
         uint32_t wdt = (argc >= 5) ? (uint32_t)atoi(argv[4]) : cur.wdt_timeout_sec;
-        if (wdt < QOTA_MIN_WDT_SEC) wdt = QOTA_DEFAULT_WDT_SEC;
+        if (wdt < QGUARD_MIN_WDT_SEC) wdt = QGUARD_DEFAULT_WDT_SEC;
 
         cur.seq++;
         cur.pending_slot = (uint8_t)slot;
-        cur.state = QOTA_STATE_TRIAL;
+        cur.state = QGUARD_STATE_TRIAL;
         cur.tries_left = tries;
         cur.wdt_timeout_sec = wdt;
-        cur.crc32 = qota_meta_compute_crc(&cur);
+        cur.crc32 = qguard_meta_compute_crc(&cur);
         if (meta_write_copy(fd, meta_lba, target_copy, &cur) != 0) {
             close(fd);
             return 1;
         }
-        printf("[qota_wdt] STAGED TRIAL Slot %c (tries=%u, wdt=%us) -> wrote copy[%d] seq=%llu\n",
-               slot == QOTA_SLOT_A ? 'A' : 'B', tries, wdt, target_copy, (unsigned long long)cur.seq);
+        printf("[qguard-wdt] STAGED TRIAL Slot %c (tries=%u, wdt=%us) -> wrote copy[%d] seq=%llu\n",
+               slot == QGUARD_SLOT_A ? 'A' : 'B', tries, wdt, target_copy, (unsigned long long)cur.seq);
         close(fd);
         return 0;
     }

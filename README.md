@@ -1,22 +1,23 @@
-# QOTA — Power-Cut & Crash-Resilient A/B OS OTA for QNX 8.0
+# QGuard
 
-A clean-room, QNX-native A/B operating-system updater, freestanding UEFI slot switcher, and hardware-watchdog rollback engine for **QNX Neutrino 8.0** (`x86_64` UEFI + GPT).
+**Power-cut & crash-resilient A/B OS update engine, freestanding UEFI slot switcher, and hardware-watchdog rollback subsystem for QNX Neutrino 8.0.**
 
-> **Architecture, invariants, threat model, and code standards:** see [SPEC.md](SPEC.md).
+QGuard provides the missing full-OS A/B update layer for QNX 8.0 (`x86_64` UEFI + GPT): cryptographic bundle verification, dual-slot OS separation, raw ping-pong boot metadata, early-boot PCI hardware watchdog protection, and automatic rollback on kernel hang or failed boot.
 
-## Current Status — Milestone 0 Verified Live
-- Freestanding 20 KB PE32+ UEFI A/B slot switcher (`uefi/bootx64.c`, zero EDK2/gnu-efi dependencies)
-- Raw GPT ping-pong metadata partition (`OTA_META`) with monotonic sequence numbers and IEEE CRC32
-- Full A/B separation (`SLOT_A.EFI` + `ROOT_A`, `SLOT_B.EFI` + `ROOT_B`, persistent `DATA`)
-- Early-boot Intel `i6300esb` PCI hardware watchdog armed in UEFI **before** chainloading QNX on trial boots, with QNX userspace pet/commit/disarm (`qnx/wdt/qota_wdt.c`)
-- Automated live QEMU + OVMF verification (`make smoke`):
-  1. Healthy Slot A cold boot + `ROOT_A` mount
-  2. Deliberately hanging Slot B -> real `i6300esb` hardware reset -> automatic UEFI rollback to Slot A (~10s)
-  3. Healthy Slot B trial boot -> QNX commit & hardware watchdog disarm (verified surviving past WDT window)
+- **Technical architecture, invariants & threat model:** [SPEC.md](SPEC.md)
+- **Milestone progress & delivery plan:** [ROADMAP.md](ROADMAP.md)
 
-## Prerequisites (Docker Required)
+## Key Capabilities
 
-All builds and live QEMU tests run exclusively inside the pinned QOTA Docker container (`Dockerfile`), eliminating host OS and package-version drift across Linux and Windows WSL2.
+- **Freestanding UEFI A/B Slot Switcher (`uefi/bootx64.c`)** — 20 KB zero-dependency PE32+ `BOOTX64.EFI` built with `clang` + `lld-link` (no EDK2 or `gnu-efi`).
+- **Power-Cut-Safe Ping-Pong Metadata (`include/qguard_meta.h`)** — Dedicated raw GPT partition (`QGUARD_META`) storing dual 4 KiB blocks protected by magic header, monotonic sequence counter, and IEEE CRC32; state transitions strictly write to the older copy.
+- **Early-Boot Hardware Watchdog Rollback** — Arms QEMU's Intel `i6300esb` PCI watchdog (`8086:25AB`) in UEFI **before** chainloading QNX on trial boots; QNX userspace pets, commits, and disarms the watchdog only after health checks pass.
+- **Full-OS A/B Isolation** — Separate Slot A / Slot B QNX IFS boot images and QNX6 root filesystems (`ROOT_A` / `ROOT_B`), plus a persistent `DATA` partition preserved across updates and rollbacks.
+- **Standalone First, Mender-Compatible** — Ships as an independent QNX-native A/B engine with an optional Mender v3 Update Module adapter.
+
+## Prerequisites
+
+All builds and live QEMU tests run exclusively inside the pinned Docker container (`Dockerfile`), eliminating host OS and toolchain drift across Linux and Windows WSL2.
 
 1. **Docker** (Docker Engine on Linux, or Docker Desktop with WSL2 backend on Windows)
 2. **QNX SDP 8.0** installed locally at `~/qnx800` with your license in `~/.qnx` (override via `QNX_SDP_DIR` / `QNX_CFG_DIR`)
@@ -28,10 +29,14 @@ Neither `~/qnx800` nor `~/.qnx` is ever copied into the Docker image — both ar
 Every `make` target automatically builds the container image on first run and executes inside Docker:
 
 ```bash
-make smoke      # Build all artifacts + run all 3 live QEMU verification tests
-make run-hang   # Interactive QEMU boot (zero-root, OVMF + i6300esb, Ctrl-A X to exit)
-make run-good   # Interactive QEMU boot with healthy Slot B image
-make shell      # Open an interactive shell inside the pinned QOTA container
+make smoke      # Build all artifacts and run the live QEMU verification suite
+make run-hang   # Interactive QEMU boot (zero-root, OVMF + i6300esb; Ctrl-A X to exit)
+make run-good   # Interactive QEMU boot with healthy Slot B candidate image
+make shell      # Open an interactive shell inside the QGuard container
 make image      # Rebuild the Docker image after Dockerfile changes
 make clean      # Remove build/ artifacts
 ```
+
+## License
+
+MIT — see [LICENSE](LICENSE).

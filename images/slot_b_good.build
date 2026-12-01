@@ -41,9 +41,9 @@
     cat /system/etc/slot-release
 
     # Commit Slot B & disarm watchdog
-    qota_wdt status
-    qota_wdt commit B
-    qota_wdt status
+    qguard-wdt status
+    qguard-wdt commit B
+    qguard-wdt status
 
     display_msg "[QNX-SLOT-B] HEALTHY BOOT COMPLETE"
     uname -a
@@ -117,4 +117,4 @@ toybox=usr/bin/toybox
 [type=link] uname=toybox
 [type=link] dd=toybox
 
-qota_wdt=qota_wdt
+qguard-wdt=qguard-wdt

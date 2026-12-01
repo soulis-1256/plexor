@@ -3,11 +3,11 @@
 make_gpt_disk.py - Deterministic, zero-root UEFI GPT dual-slot QNX 8.0 disk assembler.
 
 Partition layout (512-byte sectors, 1 MiB aligned):
-  1. ESP      (64 MiB) - EFI System Partition (FAT32)
-  2. OTA_META ( 1 MiB) - Raw ping-pong A/B metadata partition (custom Type & Unique GUID)
-  3. ROOT_A   (32 MiB) - QNX6 filesystem for Slot A (/system)
-  4. ROOT_B   (32 MiB) - QNX6 filesystem for Slot B (/system)
-  5. DATA     (32 MiB) - QNX6 persistent shared data (/data)
+  1. ESP         (64 MiB) - EFI System Partition (FAT32)
+  2. QGUARD_META ( 1 MiB) - Raw ping-pong A/B metadata partition (custom Type & Unique GUID)
+  3. ROOT_A      (32 MiB) - QNX6 filesystem for Slot A (/system)
+  4. ROOT_B      (32 MiB) - QNX6 filesystem for Slot B (/system)
+  5. DATA        (32 MiB) - QNX6 persistent shared data (/data)
 """
 
 import argparse
@@ -21,15 +21,15 @@ ALIGN_SECTORS = 2048  # 1 MiB alignment
 
 EFI_TYPE_GUID  = uuid.UUID("C12A7328-F81F-11D2-BA4B-00A0C93EC93B").bytes_le
 QNX6_TYPE_GUID = uuid.UUID("CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1").bytes_le
-META_TYPE_GUID = uuid.UUID("514E584F-5441-4D45-5441-000000000001").bytes_le
+META_TYPE_GUID = uuid.UUID("51475244-4D45-5441-0000-000000000001").bytes_le
 
-# Deterministic unique partition GUIDs (matching include/qota_meta.h!)
-ESP_PART_GUID    = uuid.UUID("514E584F-5441-4D45-5441-504152540001").bytes_le
-META_PART_GUID   = uuid.UUID("514E584F-5441-4D45-5441-504152540002").bytes_le
-ROOT_A_PART_GUID = uuid.UUID("514E584F-5441-4D45-5441-504152540003").bytes_le
-ROOT_B_PART_GUID = uuid.UUID("514E584F-5441-4D45-5441-504152540004").bytes_le
-DATA_PART_GUID   = uuid.UUID("514E584F-5441-4D45-5441-504152540005").bytes_le
-DISK_GUID        = uuid.UUID("514E584F-5441-4D45-5441-4449534B0000").bytes_le
+# Deterministic unique partition GUIDs (matching include/qguard_meta.h)
+ESP_PART_GUID    = uuid.UUID("51475244-4D45-5441-5041-525400000001").bytes_le
+META_PART_GUID   = uuid.UUID("51475244-4D45-5441-5041-525400000002").bytes_le
+ROOT_A_PART_GUID = uuid.UUID("51475244-4D45-5441-5041-525400000003").bytes_le
+ROOT_B_PART_GUID = uuid.UUID("51475244-4D45-5441-5041-525400000004").bytes_le
+DATA_PART_GUID   = uuid.UUID("51475244-4D45-5441-5041-525400000005").bytes_le
+DISK_GUID        = uuid.UUID("51475244-4D45-5441-4449-534B00000000").bytes_le
 
 
 def crc32_ieee(data: bytes) -> int:
@@ -90,11 +90,11 @@ def main() -> None:
     args = ap.parse_args()
 
     parts_spec = [
-        ("ESP",      EFI_TYPE_GUID,  ESP_PART_GUID,    args.esp),
-        ("OTA_META", META_TYPE_GUID, META_PART_GUID,   args.meta),
-        ("ROOT_A",   QNX6_TYPE_GUID, ROOT_A_PART_GUID, args.root_a),
-        ("ROOT_B",   QNX6_TYPE_GUID, ROOT_B_PART_GUID, args.root_b),
-        ("DATA",     QNX6_TYPE_GUID, DATA_PART_GUID,   args.data),
+        ("ESP",         EFI_TYPE_GUID,  ESP_PART_GUID,    args.esp),
+        ("QGUARD_META", META_TYPE_GUID, META_PART_GUID,   args.meta),
+        ("ROOT_A",      QNX6_TYPE_GUID, ROOT_A_PART_GUID, args.root_a),
+        ("ROOT_B",      QNX6_TYPE_GUID, ROOT_B_PART_GUID, args.root_b),
+        ("DATA",        QNX6_TYPE_GUID, DATA_PART_GUID,   args.data),
     ]
 
     cur_lba = ALIGN_SECTORS  # Start P1 at LBA 2048 (1 MiB)

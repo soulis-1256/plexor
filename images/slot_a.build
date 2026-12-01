@@ -41,10 +41,10 @@
     display_msg "[QNX-SLOT-A] Mounted ROOT_A on /system:"
     cat /system/etc/slot-release
 
-    # Inspect hardware watchdog & OTA metadata, commit Slot A if healthy
-    qota_wdt status
-    qota_wdt commit A
-    qota_wdt status
+    # Inspect hardware watchdog & QGuard metadata, commit Slot A if healthy
+    qguard-wdt status
+    qguard-wdt commit A
+    qguard-wdt status
 
     display_msg "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"
     uname -a
@@ -121,5 +121,5 @@ toybox=usr/bin/toybox
 [type=link] uname=toybox
 [type=link] dd=toybox
 
-# Our Milestone 0 target watchdog + OTA metadata tool
-qota_wdt=qota_wdt
+# QGuard target watchdog + metadata CLI
+qguard-wdt=qguard-wdt
