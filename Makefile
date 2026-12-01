@@ -10,16 +10,19 @@ QNX_ENV := /opt/qnx800/qnxsdp-env.sh
 
 LIBMETA_SRCS := qnx/libmeta/qguard_gpt.c qnx/libmeta/qguard_meta_io.c
 LIBMETA_HDRS := include/qguard_meta.h include/qguard_gpt.h include/qguard_meta_io.h
-WDT_SRCS     := qnx/wdt/wdt_i6300esb.c qnx/wdt/qguard_wdt_cli.c
+WDT_HAL_SRCS := qnx/wdt/wdt_i6300esb.c
+WDT_SRCS     := $(WDT_HAL_SRCS) qnx/wdt/qguard_wdt_cli.c
 WDT_HDRS     := include/qguard_wdt_hal.h
+AGENT_SRCS   := qnx/agent/qguard_status.c qnx/agent/qguardd.c
+AGENT_HDRS   := qnx/agent/qguard_status.h
 
-.PHONY: all clean image shell uefi tools qnx-wdt ifs disk-hang disk-good run-hang run-good smoke
+.PHONY: all clean image shell uefi tools qnx-wdt qnx-agent ifs disk-hang disk-good run-hang run-good smoke
 
 ifneq ($(QGUARD_IN_DOCKER),1)
 
 # --- Host-side entrypoints (automatically dispatched into Docker) ---
 
-all uefi tools qnx-wdt ifs disk-hang disk-good run-hang run-good smoke:
+all uefi tools qnx-wdt qnx-agent ifs disk-hang disk-good run-hang run-good smoke:
 	@./tools/docker-dev.sh "make $@"
 
 image:
@@ -62,6 +65,13 @@ $(BUILD)/qguard-wdt: $(WDT_SRCS) $(LIBMETA_SRCS) $(LIBMETA_HDRS) $(WDT_HDRS) | $
 	qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -Iinclude \
 	    $(WDT_SRCS) $(LIBMETA_SRCS) -lpci -o $(BUILD)/qguard-wdt
 
+# 3b. QNX 8.0 target OTA & telemetry daemon (io-sock HTTP :8080 + libmeta + WDT HAL)
+qnx-agent: $(BUILD)/qguardd
+$(BUILD)/qguardd: $(AGENT_SRCS) $(AGENT_HDRS) $(WDT_HAL_SRCS) $(LIBMETA_SRCS) $(LIBMETA_HDRS) $(WDT_HDRS) | $(BUILD)
+	source $(QNX_ENV) && \
+	qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -Iinclude -Iqnx/agent \
+	    $(AGENT_SRCS) $(WDT_HAL_SRCS) $(LIBMETA_SRCS) -lsocket -lpci -o $(BUILD)/qguardd
+
 # 4. QNX 8.0 UEFI IFS images (Slot A healthy v1.0, Slot B healthy v2.0, Slot B hang)
 ifs: $(BUILD)/SLOT_A.EFI $(BUILD)/SLOT_B_HANG.EFI $(BUILD)/SLOT_B_GOOD.EFI
 
@@ -93,21 +103,23 @@ $(BUILD)/esp.img: $(BUILD)/BOOTX64.EFI | $(BUILD)
 	mmd -i $@ ::/EFI ::/EFI/BOOT
 	mcopy -i $@ $(BUILD)/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 
-# 6. Dual-slot QNX6 rootfs + persistent DATA
-$(BUILD)/root_a.img: | $(BUILD)
-	rm -rf $(BUILD)/rootfs_a && mkdir -p $(BUILD)/rootfs_a/etc
-	printf "SLOT=A\nVERSION=1.0.0\nBUILD=healthy-baseline\n" > $(BUILD)/rootfs_a/etc/slot-release
-	printf '[num_sectors=65536]\n' | (source $(QNX_ENV) && mkqnx6fsimg -n - $(BUILD)/rootfs_a $(BUILD)/root_a.img)
+# 6. Dual-slot QNX6 /system rootfs (io-sock, VirtIO NIC, DHCP, OpenSSL 3, qguardd) + persistent DATA
+$(BUILD)/root_a.build: images/system.build.in | $(BUILD)
+	sed -e 's/@SLOT@/A/g' -e 's/@VERSION@/1.0.0/g' -e 's/@BUILD@/healthy-baseline/g' \
+	    images/system.build.in > $@
 
-$(BUILD)/root_b.img: | $(BUILD)
-	rm -rf $(BUILD)/rootfs_b && mkdir -p $(BUILD)/rootfs_b/etc
-	printf "SLOT=B\nVERSION=2.0.0\nBUILD=candidate-release\n" > $(BUILD)/rootfs_b/etc/slot-release
-	printf '[num_sectors=65536]\n' | (source $(QNX_ENV) && mkqnx6fsimg -n - $(BUILD)/rootfs_b $(BUILD)/root_b.img)
+$(BUILD)/root_b.build: images/system.build.in | $(BUILD)
+	sed -e 's/@SLOT@/B/g' -e 's/@VERSION@/2.0.0/g' -e 's/@BUILD@/candidate-release/g' \
+	    images/system.build.in > $@
 
-$(BUILD)/data.img: | $(BUILD)
-	rm -rf $(BUILD)/data_fs && mkdir -p $(BUILD)/data_fs/qguard
-	printf "persistent-data-ok\n" > $(BUILD)/data_fs/qguard/marker.txt
-	printf '[num_sectors=65536]\n' | (source $(QNX_ENV) && mkqnx6fsimg -n - $(BUILD)/data_fs $(BUILD)/data.img)
+$(BUILD)/root_a.img: $(BUILD)/root_a.build images/dhcpcd_hook.sh $(BUILD)/qguardd | $(BUILD)
+	source $(QNX_ENV) && mkqnx6fsimg -n $(BUILD)/root_a.build $@
+
+$(BUILD)/root_b.img: $(BUILD)/root_b.build images/dhcpcd_hook.sh $(BUILD)/qguardd | $(BUILD)
+	source $(QNX_ENV) && mkqnx6fsimg -n $(BUILD)/root_b.build $@
+
+$(BUILD)/data.img: images/data.build | $(BUILD)
+	source $(QNX_ENV) && mkqnx6fsimg -n images/data.build $@
 
 # 7. Full 7-partition GPT disk images (ESP, QGUARD_META, IFS_A, IFS_B, ROOT_A, ROOT_B, DATA)
 disk-hang: $(BUILD)/qguard-disk-hang.img

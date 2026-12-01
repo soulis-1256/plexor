@@ -1,0 +1,66 @@
+# Unified QNX 8.0 /system QNX6 RootFS Template — Slot @SLOT@ (v@VERSION@)
+#
+# Instantiated by Makefile into build/root_a.build and build/root_b.build, then
+# assembled with mkqnx6fsimg into 32 MiB ROOT_A / ROOT_B partitions.
+# Keeps early-boot IFS_A / IFS_B lean (~5 MiB) while placing networking, crypto,
+# and QGuard userspace daemons cleanly inside the A/B-switched /system slot.
+
+[num_sectors=65536]
+[search=${QNX_TARGET}/x86_64:${QNX_TARGET}:build]
+
+[type=dir dperms=0755] etc
+[type=dir dperms=0755] bin
+[type=dir dperms=0755] sbin
+[type=dir dperms=0755] lib
+[type=dir dperms=0755] lib/dll
+
+[perms=0444] etc/slot-release = {
+SLOT=@SLOT@
+VERSION=@VERSION@
+BUILD=@BUILD@
+}
+
+[perms=0444] etc/qcrypto.conf = {
+openssl-3 tags=*
+}
+
+[perms=0444] etc/dhcpcd.conf = {
+option subnet_mask, routers, domain_name_servers, interface_mtu
+require dhcp_server_identifier
+nohook lookup-hostname
+}
+
+[perms=0755] etc/dhcpcd-hook.sh=images/dhcpcd_hook.sh
+
+# Entropy & networking daemons + utilities
+[perms=0755] sbin/random=usr/sbin/random
+[perms=0755] sbin/io-sock=sbin/io-sock
+[perms=0755] sbin/ifconfig=sbin/ifconfig
+[perms=0755] sbin/if_up=usr/sbin/if_up
+[perms=0755] sbin/dhcpcd=sbin/dhcpcd
+[perms=0755] sbin/route=sbin/route
+[perms=0755] sbin/ping=sbin/ping
+
+# QGuard OTA & telemetry daemon
+[perms=0755] sbin/qguardd=qguardd
+
+# Shared libraries (networking + OpenSSL 3 / qcrypto)
+lib/libsocket.so.4=lib/libsocket.so.4
+[type=link] lib/libsocket.so=libsocket.so.4
+lib/libexpat.so.2=usr/lib/libexpat.so.2
+[type=link] lib/libexpat.so=libexpat.so.2
+lib/libjail.so.1=lib/libjail.so.1
+[type=link] lib/libjail.so=libjail.so.1
+lib/libqh.so.1=lib/libqh.so.1
+[type=link] lib/libqh.so=libqh.so.1
+lib/libqcrypto.so.1.0=usr/lib/libqcrypto.so.1.0
+[type=link] lib/libqcrypto.so=libqcrypto.so.1.0
+lib/libcrypto.so.3=usr/lib/libcrypto.so.3
+[type=link] lib/libcrypto.so=libcrypto.so.3
+
+# Dynamically loaded plugins & io-sock drivers
+lib/dll/qcrypto-openssl-3.so=lib/dll/qcrypto-openssl-3.so
+lib/dll/devr-virtio.so=lib/dll/devr-virtio.so
+lib/dll/mods-pci.so=lib/dll/mods-pci.so
+lib/dll/mods-phy.so=lib/dll/mods-phy.so
+lib/dll/devs-vtnet_pci.so=lib/dll/devs-vtnet_pci.so

@@ -1,0 +1,16 @@
+# Persistent /data QNX6 Partition Buildfile (32 MiB, shared across A/B slots)
+
+[num_sectors=65536]
+
+[type=dir dperms=0755] qguard
+[perms=0644] qguard/marker.txt = {
+persistent-data-ok
+}
+
+[type=dir dperms=0755] var
+[type=dir dperms=0700] var/random
+[type=dir dperms=0755] var/dhcpcd
+[type=dir dperms=0755] var/run
+[type=dir dperms=0755] var/run/dhcpcd
+[type=dir dperms=0755] var/db
+[type=dir dperms=1777] var/tmp

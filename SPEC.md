@@ -74,7 +74,7 @@ QGuard strictly separates **platform-independent QNX OTA logic (~80%)** from **h
 │   ├── agent/                  # QNX /dev/ota resource manager, Ed25519 verify, streaming flasher
 │   ├── healthd/                # Boot verification daemon & WDT petter/committer
 │   └── mender/                 # Drop-in Mender v3 Update Module adapter
-├── images/                     # Unified QNX 8.0 UEFI IFS template, slot-init script & fault image
+├── images/                     # Unified QNX 8.0 UEFI IFS, /system & /data buildfiles, init scripts & fault image
 ├── host/
 │   └── console/                # Fleet Control Web UI & HTTP server
 ├── tools/
@@ -96,11 +96,11 @@ All partitions are 1 MiB aligned on a standard GPT disk (512-byte sectors) with 
 |---|---|---|---|
 | `ESP` | `C12A7328-F81F-11D2-BA4B-00A0C93EC93B` (EFI) | 64 MiB | Hosts immutable `\EFI\BOOT\BOOTX64.EFI` (read-only during OTA) |
 | `QGUARD_META` | `51475244-4D45-5441-0000-000000000001` | 1 MiB | Raw ping-pong A/B state (Copy 0 @ `0x0000`, Copy 1 @ `0x1000`) |
-| `IFS_A` | `51475244-4946-5341-0000-000000000001` | 16 MiB | Raw Slot A QNX 8.0 UEFI IFS image |
-| `IFS_B` | `51475244-4946-5342-0000-000000000002` | 16 MiB | Raw Slot B QNX 8.0 UEFI IFS image |
-| `ROOT_A` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Slot A `/system` root filesystem |
-| `ROOT_B` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Slot B `/system` root filesystem |
-| `DATA` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Persistent `/data` shared across updates and rollbacks |
+| `IFS_A` | `51475244-4946-5341-0000-000000000001` | 16 MiB | Raw Slot A QNX 8.0 early-boot UEFI IFS (microkernel, PCI, storage, `qguard-wdt`) |
+| `IFS_B` | `51475244-4946-5342-0000-000000000002` | 16 MiB | Raw Slot B QNX 8.0 early-boot UEFI IFS |
+| `ROOT_A` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Slot A `/system` rootfs (`io-sock`, VirtIO NIC, `dhcpcd`, `random`, OpenSSL 3, `qguardd`) |
+| `ROOT_B` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Slot B `/system` rootfs (updated atomically alongside `IFS_B`) |
+| `DATA` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Persistent `/data` (`/var`, `/tmp`, random seed, DHCP leases) shared across updates |
 
 **Design invariant — Zero FAT32 ESP Writes During OTA:** Placing `IFS_A` and `IFS_B` in raw GPT partitions loaded via `EFI_BLOCK_IO_PROTOCOL` + `LoadImage(SourceBuffer)` ensures the OTA agent **never mounts or modifies the FAT32 ESP**. `BOOTX64.EFI` stays untouched on a read-only ESP, eliminating the FAT32 dirty-table power-loss vector entirely.
 
