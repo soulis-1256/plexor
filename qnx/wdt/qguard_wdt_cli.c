@@ -3,6 +3,7 @@
  *
  * Commands:
  *   qguard-wdt status                     - Inspect WDT hardware state & QGUARD_META copies
+ *   qguard-wdt booted-slot                - Print slot booted by UEFI (A or B) from QGUARD_META
  *   qguard-wdt pet                        - Pet/reload hardware watchdog
  *   qguard-wdt disarm                     - Disarm hardware watchdog
  *   qguard-wdt commit <A|B>               - Confirm slot in QGUARD_META & disarm WDT
@@ -73,7 +74,7 @@ int main(int argc, char **argv)
 {
     if (argc < 2) {
         fprintf(stderr,
-                "Usage: %s <status|pet|disarm|commit <A|B>|trial <A|B> [tries] [wdt_sec]|part <ROLE>>\n",
+                "Usage: %s <status|booted-slot|pet|disarm|commit <A|B>|trial <A|B> [tries] [wdt_sec]|part <ROLE>>\n",
                 argv[0]);
         return 1;
     }
@@ -106,7 +107,8 @@ int main(int argc, char **argv)
         return (rc == 0) ? 0 : 1;
     }
 
-    int fd = open(DEFAULT_DISK_DEV, strcmp(cmd, "status") == 0 ? O_RDONLY : O_RDWR);
+    int ro_cmd = (strcmp(cmd, "status") == 0 || strcmp(cmd, "booted-slot") == 0);
+    int fd = open(DEFAULT_DISK_DEV, ro_cmd ? O_RDONLY : O_RDWR);
     if (fd < 0) {
         perror("open(/dev/hd0)");
         return 1;
@@ -117,6 +119,18 @@ int main(int argc, char **argv)
         fprintf(stderr, "[qguard-wdt] Failed to locate QGUARD_META in GPT: %s\n", strerror(errno));
         close(fd);
         return 1;
+    }
+
+    if (strcmp(cmd, "booted-slot") == 0) {
+        qguard_meta_pair_t pair;
+        if (qguard_meta_io_read(fd, meta_off, &pair) != 0 || pair.active_copy < 0) {
+            fprintf(stderr, "[qguard-wdt] No valid QGUARD_META copy found\n");
+            close(fd);
+            return 1;
+        }
+        printf("%c\n", qguard_slot_char(qguard_meta_booted_slot(&pair.current)));
+        close(fd);
+        return 0;
     }
 
     if (strcmp(cmd, "status") == 0) {

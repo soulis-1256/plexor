@@ -8,20 +8,17 @@
 #define QGUARD_STATUS_H
 
 #include <stddef.h>
+#include "qguard_ota.h"
 
 /*
  * Populate `out_json` with a NUL-terminated JSON object describing:
- *   - running slot / version (from slot_release_path)
+ *   - immutable running slot + release version/build (from slot_release_path)
+ *   - live OTA progress/result state
  *   - authoritative QGUARD_META state and both ping-pong Copy 0 / Copy 1 snapshots
  *   - hardware watchdog state from qguard_wdt_hal
  *
  * Returns byte length written (excluding NUL) on success, or -1 with errno set.
  */
-int qguard_status_format_json(
-    char *out_json,
-    size_t out_cap,
-    const char *disk_dev,
-    const char *slot_release_path
-);
+int qguard_status_format_json(char *out_json, size_t out_cap, qguard_ota_ctx_t *ctx);
 
 #endif /* QGUARD_STATUS_H */

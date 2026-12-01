@@ -23,14 +23,23 @@ Tracks implementation milestones and verification checkpoints against [SPEC.md](
 
 ---
 
-## Milestone 1 — Modular HALs, Raw `IFS_A`/`IFS_B`, Signed Bundles & `/dev/ota` Agent (**IN PROGRESS**)
+## Milestone 1 — Modular HALs, Raw `IFS_A`/`IFS_B`, Signed Bundles & `/dev/ota` Agent (**DONE**)
 
 - [x] Migrate `SLOT_A.EFI` / `SLOT_B.EFI` into raw GPT `IFS_A` / `IFS_B` partitions loaded directly by `BOOTX64.EFI` via `EFI_BLOCK_IO_PROTOCOL` (zero FAT32 ESP writes during OTA; verified live including corrupt-IFS fail-closed rollback)
-- [x] Extract reusable modules: `include/qguard_wdt_hal.h` (`qguard_wdt_ops_t` + `i6300esb` driver), `qnx/libmeta/` (shared CRC32-validated GPT GUID resolver + ping-pong metadata library), and unified `images/slot_healthy.build.in` + `images/slot_init.sh`
-- [x] Wire `io-sock` + `devs-vtnet_pci.so` + `dhcpcd` + `random` + OpenSSL 3 in declarative A/B `/system` QNX6 images (`images/system.build.in`, `images/data.build`) and prove live bidirectional Host↔Guest TCP/HTTP reachability via `qguardd` (`GET /status`, `GET /health`) + gateway ICMP (**5/5 live QEMU tests passing**)
-- [ ] Define signed bundle format (`include/qguard_bundle.h`) and host Ed25519 + SHA-256 signer (`qguard-bundle`) with anti-downgrade epoch counter
-- [ ] Extend `qguardd` with QNX `/dev/ota` resource manager and `POST /update` receiver: streaming Ed25519 + SHA-256 verification, anti-downgrade check, atomic inactive-slot (`IFS` + `ROOT`) raw partition flashing, and trial staging + reboot
-- [ ] Expand live QEMU test suite: tampered signature rejection, downgrade rejection, full A->B OTA over TCP, and automated mid-flash `kill -9` power-cut recovery
+- [x] Extract reusable modules: `include/qguard_wdt_hal.h` (`qguard_wdt_ops_t` + `i6300esb` driver), `qnx/libmeta/` (shared CRC32-validated GPT GUID resolver, ping-pong metadata library & OpenSSL 3 bundle crypto), and unified slot-agnostic `images/slot_healthy.build.in`, `images/system.build.in`, `images/data.build`, `images/slot_init.sh`
+- [x] Wire `io-sock` + `devs-vtnet_pci.so` + `dhcpcd` + `random` + OpenSSL 3 in declarative A/B `/system` QNX6 images and prove live bidirectional Host↔Guest TCP/HTTP reachability + gateway ICMP
+- [x] Define 256-byte packed signed bundle ABI (`include/qguard_bundle.h`) and host Ed25519 + SHA-256 CLI (`qguard-bundle`: `keygen`, `sign`, `verify`, `inspect`) with monotonic anti-downgrade epoch
+- [x] Build QNX `/dev/ota` resource manager (`/dev/ota/status`, `/dev/ota/ctl`) + HTTP `:8080` OTA engine (`qguardd`): pre-write Ed25519 + anti-downgrade gate, streaming SHA-256 inactive-slot (`IFS` + `ROOT`) raw partition flasher, atomic ping-pong `TRIAL` transition, and `sysmgr_reboot()`
+- [x] Automated live QEMU verification (`tests/smoke_test.py` — **9/9 passing**):
+  1. Healthy Slot A cold boot (raw `IFS_A`, GPT `ROOT_A`, DHCP `10.0.2.15`, live TCP `GET /status`)
+  2. Hanging Slot B -> real `i6300esb` WDT reset -> automatic rollback to Slot A
+  3. Healthy Slot B trial -> QNX commit & WDT disarm -> live TCP `GET /status` (`v2.0.0`)
+  4. Corrupt raw `IFS_B` -> UEFI PE32+ check fails closed -> WDT reset -> rollback to Slot A
+  5. Bidirectional Host↔Guest HTTP contract (`200`/`404`/`405`), native `/dev/ota/status` & gateway `ping`
+  6. Tampered Ed25519 signature rejected (`403`, zero disk writes) & tampered payload rejected (`422`, `QGUARD_META` untouched)
+  7. Live full-OS A→B OTA over TCP (`38.9 MiB` `IFS+ROOT` `v2.0.0`) -> `sysmgr_reboot()` -> commit (`min_epoch=2`, `9.2s`) -> signed `epoch=1` downgrade rejected (`409`)
+  8. Live TCP OTA of signed hanging kernel -> `sysmgr_reboot()` -> real `i6300esb` WDT reset -> automatic rollback to Slot A
+  9. Real mid-flash `SIGKILL` power-cut survival (`6.2 MiB` written, `IFS_B` partially overwritten, `QGUARD_META` intact) -> clean Slot A recovery on cold boot
 
 ---
 

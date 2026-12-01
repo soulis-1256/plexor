@@ -80,6 +80,7 @@ QGuard strictly separates **platform-independent QNX OTA logic (~80%)** from **h
 ├── tools/
 │   ├── docker-dev.sh           # Non-root Docker runner (Linux + WSL2 + KVM passthrough)
 │   ├── qguard_meta_tool.c      # Host CLI (qguard-meta) for QGUARD_META raw files & GPT disks
+│   ├── qguard_bundle_tool.c    # Host CLI (qguard-bundle) for Ed25519 keygen, signing & verification
 │   ├── make_gpt_disk.py        # Deterministic, zero-root GPT disk assembler (1 MiB aligned)
 │   └── run_qemu.sh             # Zero-root QEMU Q35 + OVMF + i6300esb launcher
 └── tests/
@@ -103,6 +104,8 @@ All partitions are 1 MiB aligned on a standard GPT disk (512-byte sectors) with 
 | `DATA` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Persistent `/data` (`/var`, `/tmp`, random seed, DHCP leases) shared across updates |
 
 **Design invariant — Zero FAT32 ESP Writes During OTA:** Placing `IFS_A` and `IFS_B` in raw GPT partitions loaded via `EFI_BLOCK_IO_PROTOCOL` + `LoadImage(SourceBuffer)` ensures the OTA agent **never mounts or modifies the FAT32 ESP**. `BOOTX64.EFI` stays untouched on a read-only ESP, eliminating the FAT32 dirty-table power-loss vector entirely.
+
+**Design invariant — Slot-Agnostic OS Images & Signed `.qgb` Bundles (`include/qguard_bundle.h`):** OS images contain zero hardcoded slot or partition indices (`slot_init.sh` queries `QGUARD_META` at boot and resolves `ROOT_A`/`ROOT_B`/`DATA` by GPT Unique GUID), so a single Ed25519-signed `.qgb` bundle (`256`-byte packed header: `192`-byte signed metadata + `64`-byte Ed25519 signature, followed by raw `IFS` and optional `ROOT` payloads) upgrades either `A -> B` or `B -> A`. `qguardd` verifies the Ed25519 signature and monotonic anti-downgrade epoch from the initial 256 bytes **before** writing any disk sector, streams payloads directly to the inactive raw GPT partitions with streaming SHA-256 + `fsync()`, and exposes native QNX `/dev/ota/status`, `/dev/ota/ctl`, and HTTP `:8080` (`GET /status`, `GET /health`, `POST /update`, `POST /reboot`).
 
 ---
 

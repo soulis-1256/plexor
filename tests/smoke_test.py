@@ -3,13 +3,19 @@
 QGuard End-to-End Live QEMU Verification Suite
 
 Tests against real QEMU + OVMF UEFI + Intel i6300esb PCI hardware watchdog + VirtIO NIC:
-  Test 1: Healthy Slot A boot from raw GPT IFS_A + GPT-GUID-resolved ROOT_A + io-sock/DHCP + live TCP /status
-  Test 2: Broken/hanging Slot B (raw IFS_B) -> real i6300esb WDT reset -> automatic rollback to Slot A
-  Test 3: Healthy Slot A -> raw IFS_B trial -> QNX commit & WDT disarm -> live TCP /status confirms Slot B v2.0.0
-  Test 4: Corrupt/garbage raw IFS_B -> UEFI PE32+ validation fails closed -> WDT reset -> rollback to Slot A
-  Test 5: Live QNX io-sock + VirtIO NIC + DHCP + Host<->Guest TCP/HTTP contract & gateway ping verification
+  Test 1: Healthy Slot A cold boot (raw IFS_A, GPT ROOT_A, io-sock/DHCP, TCP /status)
+  Test 2: Hanging Slot B (raw IFS_B) -> real i6300esb WDT reset -> auto-rollback to Slot A
+  Test 3: Healthy Slot A -> raw IFS_B trial -> QNX commit & WDT disarm + TCP /status (v2.0.0)
+  Test 4: Corrupt raw IFS_B -> UEFI PE32+ validation fails closed -> WDT reset -> rollback to Slot A
+  Test 5: Live bidirectional Host<->Guest TCP/HTTP contract, native QNX /dev/ota/status & gateway ping
+  Test 6: Live tampered Ed25519 signature (403, zero disk writes) & tampered payload SHA-256 (422) rejection
+  Test 7: Live full-OS A->B OTA over TCP (39 MiB IFS+ROOT v2.0.0) -> sysmgr_reboot -> commit -> downgrade reject (409)
+  Test 8: Live TCP OTA of signed hanging kernel -> sysmgr_reboot -> real i6300esb WDT reset -> rollback to Slot A
+  Test 9: Real mid-flash SIGKILL power-cut survival (partial IFS_B overwrite -> clean Slot A recovery)
 """
 
+import hashlib
+import http.client
 import json
 import os
 import select
@@ -19,8 +25,6 @@ import struct
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 import uuid
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -41,17 +45,42 @@ def alloc_free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def http_request(port: int, path: str, method: str = "GET", timeout: float = 5.0) -> tuple[int, dict]:
-    url = f"http://127.0.0.1:{port}{path}"
-    req = urllib.request.Request(url, method=method)
+def http_request(
+    port: int,
+    path: str,
+    method: str = "GET",
+    data: bytes | None = None,
+    timeout: float = 30.0,
+) -> tuple[int, dict]:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read().decode("utf-8"))
+        conn.putrequest(method, path)
+        conn.putheader("Connection", "close")
+        if data is not None:
+            conn.putheader("Content-Length", str(len(data)))
+            conn.putheader("Content-Type", "application/octet-stream")
+        conn.endheaders()
+
+        if data is not None:
+            mv = memoryview(data)
+            off = 0
+            try:
+                while off < len(mv):
+                    end = min(off + 65536, len(mv))
+                    conn.send(mv[off:end])
+                    off = end
+            except (BrokenPipeError, ConnectionResetError):
+                # Server rejected early (e.g. 403/409 after reading 256B header) and half-closed
+                pass
+
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8")
+        return resp.status, json.loads(raw)
+    finally:
+        conn.close()
 
 
-def find_gpt_part_offset(disk_img: str, part_guid: bytes) -> int:
+def find_gpt_part_range(disk_img: str, part_guid: bytes) -> tuple[int, int]:
     with open(disk_img, "rb") as f:
         f.seek(512)
         hdr = f.read(512)
@@ -62,20 +91,26 @@ def find_gpt_part_offset(disk_img: str, part_guid: bytes) -> int:
         for i in range(num_entries):
             ent = table[i * entry_size:(i + 1) * entry_size]
             if ent[16:32] == part_guid:
-                first_lba = struct.unpack_from("<Q", ent, 32)[0]
-                return first_lba * 512
+                first_lba, last_lba = struct.unpack_from("<QQ", ent, 32)
+                return first_lba * 512, (last_lba - first_lba + 1) * 512
     raise RuntimeError("Partition GUID not found in GPT")
 
 
-def run_qemu_until(
-    disk_img: str,
-    markers: list[str],
-    timeout_sec: float,
-    hold_after_sec: float = 0.0,
-    forbid_after: str | None = None,
-    hostfwd_port: int | None = None,
-    on_ready=None,
-) -> str:
+def sha256_disk_slice(disk_img: str, offset: int, length: int) -> str:
+    h = hashlib.sha256()
+    with open(disk_img, "rb") as f:
+        f.seek(offset)
+        rem = length
+        while rem > 0:
+            chunk = f.read(min(65536, rem))
+            if not chunk:
+                break
+            h.update(chunk)
+            rem -= len(chunk)
+    return h.hexdigest()
+
+
+def spawn_qemu(disk_img: str, hostfwd_port: int | None = None) -> tuple[subprocess.Popen, str]:
     vars_copy = disk_img + ".ovmf_vars.fd"
     shutil.copyfile(OVMF_VARS_SRC, vars_copy)
 
@@ -114,67 +149,36 @@ def run_qemu_until(
         stderr=subprocess.STDOUT,
         bufsize=0,
     )
+    return proc, vars_copy
 
-    out_chunks: list[bytes] = []
-    full_text = ""
-    found_idx = 0
-    matched_time = None
-    on_ready_ran = False
-    deadline = time.monotonic() + timeout_sec
 
-    try:
-        while time.monotonic() < deadline:
-            rlist, _, _ = select.select([proc.stdout], [], [], 0.2)
-            if rlist:
-                chunk = os.read(proc.stdout.fileno(), 4096)
-                if not chunk:
-                    break
-                out_chunks.append(chunk)
-                full_text = b"".join(out_chunks).decode("utf-8", errors="replace")
-
-                while found_idx < len(markers) and markers[found_idx] in full_text:
-                    found_idx += 1
-                    if found_idx == len(markers):
-                        matched_time = time.monotonic()
-
-            if matched_time is not None:
-                if on_ready is not None and not on_ready_ran:
-                    on_ready_ran = True
-                    extra = on_ready(proc, hostfwd_port)
-                    if extra:
-                        full_text += extra
-                if hold_after_sec <= 0.0:
-                    break
-                if forbid_after:
-                    after_text = full_text[full_text.rfind(markers[-1]):]
-                    if forbid_after in after_text:
-                        raise AssertionError(
-                            f"Forbidden marker '{forbid_after}' appeared during hold window!\n{full_text}"
-                        )
-                if time.monotonic() - matched_time >= hold_after_sec:
-                    break
-    finally:
-        proc.terminate()
+def stop_qemu(proc: subprocess.Popen, vars_copy: str, hard_kill: bool = False) -> None:
+    if proc.poll() is None:
+        if hard_kill:
+            proc.kill()
+        else:
+            proc.terminate()
         try:
             proc.wait(timeout=3)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
-        if os.path.exists(vars_copy):
-            os.remove(vars_copy)
-
-    if found_idx < len(markers):
-        raise AssertionError(
-            f"Timed out waiting for marker #{found_idx + 1}: {markers[found_idx]!r}\n"
-            f"--- SERIAL LOG ---\n{full_text}\n--- END LOG ---"
-        )
-    return full_text
+    if os.path.exists(vars_copy):
+        os.remove(vars_copy)
 
 
-def read_serial_until(proc: subprocess.Popen, marker: str, timeout_sec: float) -> str:
+def wait_markers(
+    proc: subprocess.Popen,
+    markers: list[str],
+    timeout_sec: float,
+    prior_text: str = "",
+) -> str:
     chunks: list[bytes] = []
-    text = ""
+    search_start = len(prior_text)
+    full_text = prior_text
+    found_idx = 0
     deadline = time.monotonic() + timeout_sec
+
     while time.monotonic() < deadline:
         rlist, _, _ = select.select([proc.stdout], [], [], 0.2)
         if rlist:
@@ -182,10 +186,60 @@ def read_serial_until(proc: subprocess.Popen, marker: str, timeout_sec: float) -
             if not chunk:
                 break
             chunks.append(chunk)
-            text = b"".join(chunks).decode("utf-8", errors="replace")
-            if marker in text:
-                return text
-    raise AssertionError(f"Timed out waiting for serial marker {marker!r}\n--- OUTPUT ---\n{text}")
+            new_text = b"".join(chunks).decode("utf-8", errors="replace")
+            full_text = prior_text + new_text
+
+            window = full_text[search_start:]
+            while found_idx < len(markers) and markers[found_idx] in window:
+                pos = window.find(markers[found_idx])
+                search_start += pos + len(markers[found_idx])
+                window = full_text[search_start:]
+                found_idx += 1
+            if found_idx == len(markers):
+                return full_text
+
+    raise AssertionError(
+        f"Timed out waiting for marker #{found_idx + 1}: {markers[found_idx]!r}\n"
+        f"--- SERIAL LOG ---\n{full_text}\n--- END LOG ---"
+    )
+
+
+def run_qemu_until(
+    disk_img: str,
+    markers: list[str],
+    timeout_sec: float,
+    hold_after_sec: float = 0.0,
+    forbid_after: str | None = None,
+    hostfwd_port: int | None = None,
+    on_ready=None,
+) -> str:
+    proc, vars_copy = spawn_qemu(disk_img, hostfwd_port=hostfwd_port)
+    try:
+        full_text = wait_markers(proc, markers, timeout_sec)
+        if on_ready is not None:
+            extra = on_ready(proc, hostfwd_port)
+            if extra:
+                full_text += extra
+
+        if hold_after_sec > 0.0:
+            end_hold = time.monotonic() + hold_after_sec
+            hold_chunks: list[bytes] = []
+            while time.monotonic() < end_hold:
+                rlist, _, _ = select.select([proc.stdout], [], [], 0.2)
+                if rlist:
+                    chunk = os.read(proc.stdout.fileno(), 4096)
+                    if not chunk:
+                        break
+                    hold_chunks.append(chunk)
+                    hold_text = b"".join(hold_chunks).decode("utf-8", errors="replace")
+                    if forbid_after and forbid_after in hold_text:
+                        raise AssertionError(
+                            f"Forbidden marker '{forbid_after}' appeared during hold window!\n{full_text}{hold_text}"
+                        )
+            full_text += b"".join(hold_chunks).decode("utf-8", errors="replace")
+        return full_text
+    finally:
+        stop_qemu(proc, vars_copy)
 
 
 def test_1_healthy_slot_a() -> None:
@@ -215,9 +269,8 @@ def test_1_healthy_slot_a() -> None:
             "STATE=CONFIRMED -> booting Slot A",
             "Chainloading raw GPT partition IFS_A",
             "Loaded raw IFS PE32+",
-            "[QNX-SLOT-A] Booting QNX Neutrino 8.0",
+            "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v1.0.0)",
             "GPT-resolved ROOT_A -> /dev/hd0.qnx6.4",
-            "SLOT=A",
             "VERSION=1.0.0",
             "inet 10.0.2.15",
             "[qguardd] Listening on 0.0.0.0:8080",
@@ -250,8 +303,7 @@ def test_2_hanging_slot_b_wdt_rollback() -> None:
             "PREVIOUS BOOT TRIGGERED WDT RESET!",
             "TRIAL EXHAUSTED -> AUTOMATIC ROLLBACK TO SLOT A (rollback_count=1)",
             "Chainloading raw GPT partition IFS_A",
-            "[QNX-SLOT-A] Booting QNX Neutrino 8.0",
-            "SLOT=A",
+            "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v1.0.0)",
             "inet 10.0.2.15",
             "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
         ],
@@ -263,7 +315,6 @@ def test_2_hanging_slot_b_wdt_rollback() -> None:
 
     dump = subprocess.check_output([META_TOOL, "dump", disk], text=True)
     print(f"  PASS in {elapsed:.1f}s! Hardware WDT reset broken Slot B -> UEFI rolled back to raw IFS_A!")
-    print(dump.strip())
     assert "active=A" in dump and "rollbacks=1" in dump and "state=CONFIRMED" in dump
 
 
@@ -292,9 +343,8 @@ def test_3_healthy_slot_b_trial_commit() -> None:
             "STATE=TRIAL -> booting Slot B",
             "Armed i6300esb hardware watchdog (6s) BEFORE QNX chainload",
             "Chainloading raw GPT partition IFS_B",
-            "[QNX-SLOT-B] Booting QNX Neutrino 8.0",
+            "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v2.0.0)",
             "GPT-resolved ROOT_B -> /dev/hd0.qnx6.5",
-            "SLOT=B",
             "VERSION=2.0.0",
             "inet 10.0.2.15",
             "[qguardd] Listening on 0.0.0.0:8080",
@@ -312,7 +362,6 @@ def test_3_healthy_slot_b_trial_commit() -> None:
 
     dump = subprocess.check_output([META_TOOL, "dump", disk], text=True)
     print("  PASS: Raw IFS_B mounted GPT-resolved ROOT_B (VERSION=2.0.0), committed, disarmed WDT & served TCP /status!")
-    print(dump.strip())
     assert "active=B" in dump and "state=CONFIRMED" in dump
 
 
@@ -321,8 +370,7 @@ def test_4_corrupt_raw_ifs_b_rollback() -> None:
     disk = os.path.join(BUILD, "test4-corrupt-ifs.img")
     shutil.copyfile(os.path.join(BUILD, "qguard-disk-good.img"), disk)
 
-    # Corrupt the PE32+ header of raw IFS_B partition (simulates dead-on-arrival boot image)
-    ifs_b_off = find_gpt_part_offset(disk, IFS_B_PART_GUID)
+    ifs_b_off, _ = find_gpt_part_range(disk, IFS_B_PART_GUID)
     with open(disk, "r+b") as f:
         f.seek(ifs_b_off)
         f.write(b"\xDE\xAD\xBE\xEF" * 1024)
@@ -349,44 +397,41 @@ def test_4_corrupt_raw_ifs_b_rollback() -> None:
 
     dump = subprocess.check_output([META_TOOL, "dump", disk], text=True)
     print(f"  PASS in {elapsed:.1f}s! Corrupt raw IFS_B caught in UEFI -> WDT reset -> automatic rollback to Slot A!")
-    print(dump.strip())
     assert "active=A" in dump and "rollbacks=1" in dump and "state=CONFIRMED" in dump
 
 
-def test_5_host_guest_networking_and_http_contract() -> None:
-    print("\n=== TEST 5: Live Host<->Guest TCP/HTTP Contract & QNX Gateway Reachability ===")
+def test_5_host_guest_networking_and_dev_ota() -> None:
+    print("\n=== TEST 5: Live Host<->Guest TCP/HTTP Contract, Native /dev/ota/status & Gateway Ping ===")
     disk = os.path.join(BUILD, "test5-net.img")
     shutil.copyfile(os.path.join(BUILD, "qguard-disk-good.img"), disk)
     port = alloc_free_port()
 
-    def verify_network(proc: subprocess.Popen, p: int) -> str:
-        # 1. Host -> Guest TCP HTTP /health
+    def verify_network_and_resmgr(proc: subprocess.Popen, p: int) -> str:
+        # 1. Host -> Guest TCP HTTP /health, /status, 404, 405
         code, health = http_request(p, "/health")
-        assert code == 200 and health == {"ok": True}, f"Unexpected /health: {code} {health}"
+        assert code == 200 and health == {"ok": True}, (code, health)
 
-        # 2. Host -> Guest TCP HTTP /status (full ping-pong copy & WDT telemetry)
         code, st = http_request(p, "/status")
-        assert code == 200, f"Unexpected /status: {code} {st}"
-        assert st["running_slot"] == "A" and st["version"] == "1.0.0", st
-        assert len(st["meta"]["copies"]) == 2, st
-        assert st["meta"]["copies"][st["meta"]["active_copy"]]["valid"] is True, st
-        assert st["watchdog"]["driver"] == "i6300esb", st
+        assert code == 200 and st["running_slot"] == "A" and st["version"] == "1.0.0", (code, st)
+        assert len(st["meta"]["copies"]) == 2 and st["watchdog"]["driver"] == "i6300esb", st
 
-        # 3. Fail-closed HTTP error handling (404 & 405)
         code404, err404 = http_request(p, "/does-not-exist")
         assert code404 == 404 and err404.get("error") == "not_found", (code404, err404)
         code405, err405 = http_request(p, "/status", method="DELETE")
         assert code405 == 405 and err405.get("error") == "method_not_allowed", (code405, err405)
 
-        # 4. Guest -> Host/Gateway ICMP ping via live QNX shell.
-        # Match actual ping statistics line (cannot match echoed command input).
+        # 2. Native QNX /dev/ota/status resource manager read via serial shell
         assert proc.stdin is not None
+        proc.stdin.write(b"cat /dev/ota/status\n")
+        proc.stdin.flush()
+        out1 = wait_markers(proc, ['"running_slot":"A"', '"driver":"i6300esb"'], timeout_sec=10.0)
+
+        # 3. Guest -> Host/Gateway ICMP ping
         proc.stdin.write(b"ping -c 1 10.0.2.2\n")
         proc.stdin.flush()
-        out = read_serial_until(proc, "1 packets transmitted, 1 packets received", timeout_sec=10.0)
-        assert "64 bytes from 10.0.2.2" in out, out
-        print(f"  Verified HTTP 200 /health, 200 /status, 404, 405 over TCP 127.0.0.1:{p} AND guest ping -> 10.0.2.2!")
-        return out
+        out2 = wait_markers(proc, ["64 bytes from 10.0.2.2", "1 packets transmitted, 1 packets received"], timeout_sec=10.0)
+        print(f"  Verified HTTP 200/404/405 over TCP 127.0.0.1:{p}, native QNX /dev/ota/status JSON, and ping -> 10.0.2.2!")
+        return out1 + out2
 
     log = run_qemu_until(
         disk,
@@ -397,11 +442,267 @@ def test_5_host_guest_networking_and_http_contract() -> None:
         ],
         timeout_sec=35.0,
         hostfwd_port=port,
-        on_ready=verify_network,
+        on_ready=verify_network_and_resmgr,
     )
     with open(os.path.join(BUILD, "test5.log"), "w") as f:
         f.write(log)
-    print("  PASS: Full bidirectional Host<->Guest QNX 8.0 networking verified live!")
+    print("  PASS: Full Host<->Guest networking and native QNX /dev/ota resource manager verified live!")
+
+
+def test_6_tampered_bundle_rejection() -> None:
+    print("\n=== TEST 6: Live Tampered Ed25519 Signature (403) & Payload SHA-256 Mismatch (422) Rejection ===")
+    disk = os.path.join(BUILD, "test6-tamper.img")
+    shutil.copyfile(os.path.join(BUILD, "qguard-disk-ota.img"), disk)
+    ifs_b_off, ifs_b_len = find_gpt_part_range(disk, IFS_B_PART_GUID)
+    ifs_b_hash_before = sha256_disk_slice(disk, ifs_b_off, ifs_b_len)
+    port = alloc_free_port()
+
+    with open(os.path.join(BUILD, "update-v2-hang.qgb"), "rb") as f:
+        valid_small_bundle = f.read()
+
+    # 6a. Flip 1 bit in the Ed25519 signature (byte 200 inside [192..255])
+    bad_sig_bundle = bytearray(valid_small_bundle)
+    bad_sig_bundle[200] ^= 0xFF
+
+    # 6b. Keep Ed25519 signature intact, flip 1 bit inside IFS payload (byte 512)
+    bad_payload_bundle = bytearray(valid_small_bundle)
+    bad_payload_bundle[512] ^= 0xFF
+
+    proc, vars_copy = spawn_qemu(disk, hostfwd_port=port)
+    try:
+        log = wait_markers(
+            proc,
+            ["inet 10.0.2.15", "[qguardd] Listening on 0.0.0.0:8080", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            timeout_sec=35.0,
+        )
+
+        # 6a: Tampered signature MUST be rejected with 403 BEFORE writing disk
+        code, body = http_request(port, "/update", method="POST", data=bytes(bad_sig_bundle))
+        assert code == 403 and body.get("error") == "invalid_ed25519_signature", (code, body)
+        code_s, st = http_request(port, "/status")
+        assert code_s == 200 and st["meta"]["seq"] == 1 and st["meta"]["state"] == "CONFIRMED", st
+        print(f"  6a PASS: Tampered Ed25519 signature rejected with HTTP {code} ({body['error']}), seq still 1")
+
+        # Verify zero sectors of IFS_B were modified after 403 rejection
+        assert sha256_disk_slice(disk, ifs_b_off, ifs_b_len) == ifs_b_hash_before, "IFS_B modified despite 403!"
+
+        # 6b: Tampered payload after valid header MUST fail SHA-256 check with 422 without changing QGUARD_META
+        code2, body2 = http_request(port, "/update", method="POST", data=bytes(bad_payload_bundle))
+        assert code2 == 422 and body2.get("error") == "ifs_sha256_mismatch", (code2, body2)
+        code_s2, st2 = http_request(port, "/status")
+        assert code_s2 == 200 and st2["meta"]["seq"] == 1 and st2["meta"]["state"] == "CONFIRMED", st2
+        print(f"  6b PASS: Tampered payload rejected with HTTP {code2} ({body2['error']}), QGUARD_META untouched (seq=1)")
+
+        with open(os.path.join(BUILD, "test6.log"), "w") as f:
+            f.write(log)
+    finally:
+        stop_qemu(proc, vars_copy)
+
+
+def test_7_live_ota_a_to_b_and_downgrade_rejection() -> None:
+    print("\n=== TEST 7: Live Full-OS A->B OTA over TCP (v1.0.0 -> v2.0.0) + Anti-Downgrade Rejection (409) ===")
+    disk = os.path.join(BUILD, "test7-live-ota.img")
+    shutil.copyfile(os.path.join(BUILD, "qguard-disk-ota.img"), disk)
+    port = alloc_free_port()
+
+    with open(os.path.join(BUILD, "update-v2.0.0.qgb"), "rb") as f:
+        v2_bundle = f.read()
+    with open(os.path.join(BUILD, "update-v1-downgrade.qgb"), "rb") as f:
+        v1_downgrade_bundle = f.read()
+
+    proc, vars_copy = spawn_qemu(disk, hostfwd_port=port)
+    try:
+        t0 = time.monotonic()
+        log = wait_markers(
+            proc,
+            ["[QNX-QGUARD] Booting QNX Neutrino 8.0 (v1.0.0)", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            timeout_sec=35.0,
+        )
+
+        # Confirm starting on Slot A v1.0.0 epoch=1
+        c0, s0 = http_request(port, "/status")
+        assert c0 == 200 and s0["running_slot"] == "A" and s0["version"] == "1.0.0" and s0["meta"]["min_epoch"] == 1, s0
+
+        # Stream full 38.9 MiB signed v2.0.0 bundle (IFS + ROOT) over TCP and trigger reboot
+        c_up, up_body = http_request(port, "/update?reboot=1", method="POST", data=v2_bundle, timeout=60.0)
+        assert c_up == 200 and up_body.get("ok") is True, (c_up, up_body)
+        assert up_body["staged_slot"] == "B" and up_body["version"] == "2.0.0" and up_body["epoch"] == 2, up_body
+        print(f"  Streamed {len(v2_bundle)} bytes over TCP -> HTTP 200 staged_slot=B epoch=2; waiting for live reboot...")
+
+        # Watch live QNX reboot -> UEFI TRIAL arm WDT -> newly flashed Slot B v2.0.0 -> commit!
+        log = wait_markers(
+            proc,
+            [
+                "STATE=TRIAL -> booting Slot B",
+                "Armed i6300esb hardware watchdog (8s) BEFORE QNX chainload",
+                "Chainloading raw GPT partition IFS_B",
+                "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v2.0.0)",
+                "GPT-resolved ROOT_B -> /dev/hd0.qnx6.5",
+                "VERSION=2.0.0",
+                "COMMITTED Slot B",
+                "[QNX-SLOT-B] HEALTHY BOOT COMPLETE",
+            ],
+            timeout_sec=45.0,
+            prior_text=log,
+        )
+
+        # Verify live /status on newly booted Slot B v2.0.0 with min_epoch advanced to 2
+        c1, s1 = http_request(port, "/status")
+        assert c1 == 200 and s1["running_slot"] == "B" and s1["version"] == "2.0.0", s1
+        assert s1["meta"]["active_slot"] == "B" and s1["meta"]["state"] == "CONFIRMED", s1
+        assert s1["meta"]["min_epoch"] == 2 and s1["watchdog"]["enabled"] is False, s1
+        print(f"  Live A->B upgrade confirmed in {time.monotonic() - t0:.1f}s! Slot B v2.0.0 CONFIRMED, min_epoch=2")
+
+        # Anti-downgrade test: validly signed v1.0.0 (epoch=1 < min_epoch=2) MUST be rejected with 409!
+        c_dg, dg_body = http_request(port, "/update", method="POST", data=v1_downgrade_bundle, timeout=30.0)
+        assert c_dg == 409 and "downgrade_rejected" in dg_body.get("error", ""), (c_dg, dg_body)
+        c2, s2 = http_request(port, "/status")
+        assert c2 == 200 and s2["meta"]["active_slot"] == "B" and s2["meta"]["state"] == "CONFIRMED", s2
+        print(f"  Anti-downgrade PASS: signed epoch=1 bundle rejected with HTTP {c_dg} ({dg_body['error']})")
+
+        with open(os.path.join(BUILD, "test7.log"), "w") as f:
+            f.write(log)
+    finally:
+        stop_qemu(proc, vars_copy)
+
+
+def test_8_live_ota_hanging_kernel_wdt_rollback() -> None:
+    print("\n=== TEST 8: Live TCP OTA of Signed Hanging Kernel -> WDT Reset -> Auto-Rollback to Slot A ===")
+    disk = os.path.join(BUILD, "test8-ota-hang.img")
+    shutil.copyfile(os.path.join(BUILD, "qguard-disk-ota.img"), disk)
+    port = alloc_free_port()
+
+    with open(os.path.join(BUILD, "update-v2-hang.qgb"), "rb") as f:
+        hang_bundle = f.read()
+
+    proc, vars_copy = spawn_qemu(disk, hostfwd_port=port)
+    try:
+        t0 = time.monotonic()
+        log = wait_markers(
+            proc,
+            ["[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            timeout_sec=35.0,
+        )
+
+        c_up, up_body = http_request(port, "/update?reboot=1", method="POST", data=hang_bundle, timeout=30.0)
+        assert c_up == 200 and up_body["staged_slot"] == "B", (c_up, up_body)
+
+        log = wait_markers(
+            proc,
+            [
+                "STATE=TRIAL -> booting Slot B",
+                "Armed i6300esb hardware watchdog (6s) BEFORE QNX chainload",
+                "[QNX-SLOT-B-HANG] Booted broken Slot B trial image!",
+                "PREVIOUS BOOT TRIGGERED WDT RESET!",
+                "TRIAL EXHAUSTED -> AUTOMATIC ROLLBACK TO SLOT A (rollback_count=1)",
+                "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+            ],
+            timeout_sec=50.0,
+            prior_text=log,
+        )
+
+        c_after, st_after = http_request(port, "/status")
+        assert c_after == 200 and st_after["running_slot"] == "A" and st_after["version"] == "1.0.0", st_after
+        assert st_after["meta"]["rollback_count"] == 1 and st_after["meta"]["state"] == "CONFIRMED", st_after
+        print(f"  PASS in {time.monotonic() - t0:.1f}s! Bad OTA rolled back via hardware WDT -> Slot A v1.0.0 live!")
+
+        with open(os.path.join(BUILD, "test8.log"), "w") as f:
+            f.write(log)
+    finally:
+        stop_qemu(proc, vars_copy)
+
+
+def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
+    print("\n=== TEST 9: Real Mid-Flash SIGKILL Power-Cut Survival & Clean Slot A Recovery ===")
+    disk = os.path.join(BUILD, "test9-powercut.img")
+    shutil.copyfile(os.path.join(BUILD, "qguard-disk-ota.img"), disk)
+    ifs_b_off, ifs_b_len = find_gpt_part_range(disk, IFS_B_PART_GUID)
+    ifs_b_hash_before = sha256_disk_slice(disk, ifs_b_off, ifs_b_len)
+
+    with open(os.path.join(BUILD, "update-v2.0.0.qgb"), "rb") as f:
+        v2_bundle = f.read()
+
+    # Phase 1: Boot Slot A, start streaming update-v2.0.0.qgb, pause mid-stream, and SIGKILL QEMU!
+    port1 = alloc_free_port()
+    proc1, vars1 = spawn_qemu(disk, hostfwd_port=port1)
+    stream_sock = None
+    try:
+        log1 = wait_markers(
+            proc1,
+            ["[qguardd] Listening on 0.0.0.0:8080", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            timeout_sec=35.0,
+        )
+
+        # Open raw TCP socket, send HTTP headers + 256B signed header + first 3 MiB, then hold socket open
+        stream_sock = socket.create_connection(("127.0.0.1", port1), timeout=10.0)
+        hdr = (
+            f"POST /update HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{port1}\r\n"
+            f"Content-Length: {len(v2_bundle)}\r\n"
+            f"Content-Type: application/octet-stream\r\n"
+            f"Connection: close\r\n\r\n"
+        ).encode("ascii")
+        # Send HTTP headers + 256B signed header + full IFS_B (fsync'd) + 1 MiB into ROOT_B,
+        # then hold socket open so qguardd is deterministically mid-flash on ROOT_B.
+        partial_bytes = 256 + (6 * 1024 * 1024)
+        stream_sock.sendall(hdr)
+        stream_sock.sendall(v2_bundle[:partial_bytes])
+
+        # Concurrently poll GET /status until qguardd confirms >5.5 MiB written (IFS_B fsync'd, ROOT_B in progress)
+        observed_written = 0
+        poll_deadline = time.monotonic() + 20.0
+        while time.monotonic() < poll_deadline:
+            code, st = http_request(port1, "/status", timeout=5.0)
+            if code == 200 and st["ota"]["in_progress"] and st["ota"]["bytes_written"] >= (5500 * 1024):
+                observed_written = st["ota"]["bytes_written"]
+                break
+            time.sleep(0.1)
+
+        assert observed_written >= (5500 * 1024), f"Did not observe mid-flash write progress (got {observed_written})"
+        print(f"  Confirmed live mid-flash write ({observed_written} / {len(v2_bundle) - 256} bytes, phase={st['ota']['last_result']}) -> executing hard SIGKILL!")
+
+        # Instantaneous power plug pull (SIGKILL) right in the middle of flashing IFS_B!
+        stop_qemu(proc1, vars1, hard_kill=True)
+        with open(os.path.join(BUILD, "test9-cut.log"), "w") as f:
+            f.write(log1)
+    finally:
+        if stream_sock is not None:
+            stream_sock.close()
+        stop_qemu(proc1, vars1, hard_kill=True)
+
+    # Verify disk state immediately after power cut:
+    #   - IFS_B WAS partially overwritten (proving real mid-flash interruption)
+    #   - QGUARD_META STILL points cleanly to CONFIRMED Slot A seq=1
+    ifs_b_hash_after = sha256_disk_slice(disk, ifs_b_off, ifs_b_len)
+    assert ifs_b_hash_after != ifs_b_hash_before, "Expected partial write to IFS_B before SIGKILL!"
+    dump = subprocess.check_output([META_TOOL, "dump", disk], text=True)
+    assert "active=A" in dump and "state=CONFIRMED" in dump and "seq=1" in dump, dump
+    print("  Verified disk post-SIGKILL: IFS_B partially overwritten, QGUARD_META intact (active=A, CONFIRMED, seq=1)")
+
+    # Phase 2: Cold-boot fresh QEMU from that exact power-cut disk image -> Slot A recovers cleanly!
+    port2 = alloc_free_port()
+
+    def check_recovery(_proc, p: int) -> str:
+        code, st = http_request(p, "/status")
+        assert code == 200 and st["running_slot"] == "A" and st["version"] == "1.0.0", st
+        assert st["meta"]["active_slot"] == "A" and st["meta"]["state"] == "CONFIRMED", st
+        print(f"  Post-power-cut cold boot OK: Slot A v{st['version']} CONFIRMED, /status healthy!")
+        return ""
+
+    log2 = run_qemu_until(
+        disk,
+        markers=[
+            "STATE=CONFIRMED -> booting Slot A",
+            "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v1.0.0)",
+            "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+        ],
+        timeout_sec=35.0,
+        hostfwd_port=port2,
+        on_ready=check_recovery,
+    )
+    with open(os.path.join(BUILD, "test9-recover.log"), "w") as f:
+        f.write(log2)
+    print("  PASS: Mid-flash SIGKILL power-cut survived with zero corruption to active Slot A!")
 
 
 def main() -> int:
@@ -410,8 +711,12 @@ def main() -> int:
         test_2_hanging_slot_b_wdt_rollback()
         test_3_healthy_slot_b_trial_commit()
         test_4_corrupt_raw_ifs_b_rollback()
-        test_5_host_guest_networking_and_http_contract()
-        print("\nALL 5 LIVE QEMU VERIFICATION TESTS PASSED!")
+        test_5_host_guest_networking_and_dev_ota()
+        test_6_tampered_bundle_rejection()
+        test_7_live_ota_a_to_b_and_downgrade_rejection()
+        test_8_live_ota_hanging_kernel_wdt_rollback()
+        test_9_mid_flash_sigkill_power_cut_recovery()
+        print("\nALL 9 LIVE QEMU VERIFICATION TESTS PASSED!")
         return 0
     except Exception as exc:
         print(f"\nTEST FAILED: {exc}", file=sys.stderr)

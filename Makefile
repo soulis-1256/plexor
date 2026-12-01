@@ -10,19 +10,22 @@ QNX_ENV := /opt/qnx800/qnxsdp-env.sh
 
 LIBMETA_SRCS := qnx/libmeta/qguard_gpt.c qnx/libmeta/qguard_meta_io.c
 LIBMETA_HDRS := include/qguard_meta.h include/qguard_gpt.h include/qguard_meta_io.h
+CRYPTO_SRCS  := qnx/libmeta/qguard_bundle_crypto.c
+BUNDLE_HDRS  := include/qguard_bundle.h
 WDT_HAL_SRCS := qnx/wdt/wdt_i6300esb.c
 WDT_SRCS     := $(WDT_HAL_SRCS) qnx/wdt/qguard_wdt_cli.c
 WDT_HDRS     := include/qguard_wdt_hal.h
-AGENT_SRCS   := qnx/agent/qguard_status.c qnx/agent/qguardd.c
-AGENT_HDRS   := qnx/agent/qguard_status.h
+AGENT_SRCS   := qnx/agent/qguard_ota.c qnx/agent/qguard_status.c qnx/agent/qguard_resmgr.c qnx/agent/qguardd.c
+AGENT_HDRS   := qnx/agent/qguard_ota.h qnx/agent/qguard_status.h qnx/agent/qguard_resmgr.h
 
-.PHONY: all clean image shell uefi tools qnx-wdt qnx-agent ifs disk-hang disk-good run-hang run-good smoke
+.PHONY: all clean image shell uefi tools dev-keys qnx-wdt qnx-agent ifs bundles \
+        disk-hang disk-good disk-ota run-hang run-good run-ota smoke
 
 ifneq ($(QGUARD_IN_DOCKER),1)
 
 # --- Host-side entrypoints (automatically dispatched into Docker) ---
 
-all uefi tools qnx-wdt qnx-agent ifs disk-hang disk-good run-hang run-good smoke:
+all uefi tools dev-keys qnx-wdt qnx-agent ifs bundles disk-hang disk-good disk-ota run-hang run-good run-ota smoke:
 	@./tools/docker-dev.sh "make $@"
 
 image:
@@ -38,7 +41,7 @@ else
 
 # --- Container-side build & verification recipes ---
 
-all: disk-hang
+all: disk-ota bundles
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -52,47 +55,60 @@ $(BUILD)/BOOTX64.EFI: uefi/bootx64.c uefi/efi_min.h include/qguard_meta.h | $(BU
 	lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib \
 	         /out:$(BUILD)/BOOTX64.EFI $(BUILD)/bootx64.o
 
-# 2. Host QGUARD_META CLI (shares qnx/libmeta implementation with QNX target)
-tools: $(BUILD)/qguard-meta
+# 2. Host CLIs: qguard-meta (ping-pong metadata) & qguard-bundle (Ed25519 + SHA-256 signer)
+tools: $(BUILD)/qguard-meta $(BUILD)/qguard-bundle
+
 $(BUILD)/qguard-meta: tools/qguard_meta_tool.c $(LIBMETA_SRCS) $(LIBMETA_HDRS) | $(BUILD)
 	clang -std=c11 -Wall -Wextra -Werror -O2 -Iinclude \
-	      tools/qguard_meta_tool.c $(LIBMETA_SRCS) -o $(BUILD)/qguard-meta
+	      tools/qguard_meta_tool.c $(LIBMETA_SRCS) -o $@
+
+$(BUILD)/qguard-bundle: tools/qguard_bundle_tool.c $(CRYPTO_SRCS) $(BUNDLE_HDRS) include/qguard_meta.h | $(BUILD)
+	clang -std=c11 -Wall -Wextra -Werror -O2 -Iinclude \
+	      tools/qguard_bundle_tool.c $(CRYPTO_SRCS) -lcrypto -o $@
+
+# Ephemeral dev Ed25519 keypair inside build/ (never committed to Git)
+dev-keys: $(BUILD)/dev-keys/pub.pem
+$(BUILD)/dev-keys/pub.pem: $(BUILD)/qguard-bundle | $(BUILD)
+	mkdir -p $(BUILD)/dev-keys
+	$(BUILD)/qguard-bundle keygen $(BUILD)/dev-keys/priv.pem $(BUILD)/dev-keys/pub.pem
+
+$(BUILD)/dev-keys/priv.pem: $(BUILD)/dev-keys/pub.pem
 
 # 3. QNX 8.0 target watchdog + GPT/metadata CLI (modular HAL + libmeta)
 qnx-wdt: $(BUILD)/qguard-wdt
 $(BUILD)/qguard-wdt: $(WDT_SRCS) $(LIBMETA_SRCS) $(LIBMETA_HDRS) $(WDT_HDRS) | $(BUILD)
 	source $(QNX_ENV) && \
 	qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -Iinclude \
-	    $(WDT_SRCS) $(LIBMETA_SRCS) -lpci -o $(BUILD)/qguard-wdt
+	    $(WDT_SRCS) $(LIBMETA_SRCS) -lpci -o $@
 
-# 3b. QNX 8.0 target OTA & telemetry daemon (io-sock HTTP :8080 + libmeta + WDT HAL)
+# 3b. QNX 8.0 target OTA & telemetry daemon (/dev/ota resmgr + HTTP :8080 + Ed25519/SHA-256)
 qnx-agent: $(BUILD)/qguardd
-$(BUILD)/qguardd: $(AGENT_SRCS) $(AGENT_HDRS) $(WDT_HAL_SRCS) $(LIBMETA_SRCS) $(LIBMETA_HDRS) $(WDT_HDRS) | $(BUILD)
+$(BUILD)/qguardd: $(AGENT_SRCS) $(AGENT_HDRS) $(CRYPTO_SRCS) $(BUNDLE_HDRS) \
+                  $(WDT_HAL_SRCS) $(LIBMETA_SRCS) $(LIBMETA_HDRS) $(WDT_HDRS) | $(BUILD)
 	source $(QNX_ENV) && \
 	qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 -Iinclude -Iqnx/agent \
-	    $(AGENT_SRCS) $(WDT_HAL_SRCS) $(LIBMETA_SRCS) -lsocket -lpci -o $(BUILD)/qguardd
+	    $(AGENT_SRCS) $(CRYPTO_SRCS) $(WDT_HAL_SRCS) $(LIBMETA_SRCS) \
+	    -lcrypto -lsocket -lpci -o $@
 
-# 4. QNX 8.0 UEFI IFS images (Slot A healthy v1.0, Slot B healthy v2.0, Slot B hang)
-ifs: $(BUILD)/SLOT_A.EFI $(BUILD)/SLOT_B_HANG.EFI $(BUILD)/SLOT_B_GOOD.EFI
+# 4. Slot-agnostic QNX 8.0 UEFI IFS images (v1.0.0 baseline, v2.0.0 release, fault hang)
+ifs: $(BUILD)/OS_V1.EFI $(BUILD)/OS_V2.EFI $(BUILD)/SLOT_B_HANG.EFI
 
-$(BUILD)/slot_a.build: images/slot_healthy.build.in | $(BUILD)
-	sed -e 's/@SLOT@/A/g' -e 's/@VERSION@/1.0.0/g' -e 's/@ROOT_ROLE@/ROOT_A/g' \
-	    images/slot_healthy.build.in > $@
+$(BUILD)/os_v1.build: images/slot_healthy.build.in | $(BUILD)
+	sed -e 's/@VERSION@/1.0.0/g' images/slot_healthy.build.in > $@
 
-$(BUILD)/slot_b_good.build: images/slot_healthy.build.in | $(BUILD)
-	sed -e 's/@SLOT@/B/g' -e 's/@VERSION@/2.0.0/g' -e 's/@ROOT_ROLE@/ROOT_B/g' \
-	    images/slot_healthy.build.in > $@
+$(BUILD)/os_v2.build: images/slot_healthy.build.in | $(BUILD)
+	sed -e 's/@VERSION@/2.0.0/g' images/slot_healthy.build.in > $@
 
-$(BUILD)/SLOT_A.EFI: $(BUILD)/slot_a.build images/slot_init.sh $(BUILD)/qguard-wdt | $(BUILD)
-	source $(QNX_ENV) && mkifs -v $(BUILD)/slot_a.build $(BUILD)/SLOT_A.EFI > $(BUILD)/slot_a.mkifs.log 2>&1
-	@mv -f procnto-smp-instr.sym $(BUILD)/procnto-slot-a.sym 2>/dev/null || true
+$(BUILD)/OS_V1.EFI: $(BUILD)/os_v1.build images/slot_init.sh $(BUILD)/qguard-wdt | $(BUILD)
+	source $(QNX_ENV) && mkifs -v $(BUILD)/os_v1.build $@ > $(BUILD)/os_v1.mkifs.log 2>&1
+	@mv -f procnto-smp-instr.sym $(BUILD)/procnto-v1.sym 2>/dev/null || true
 
-$(BUILD)/SLOT_B_GOOD.EFI: $(BUILD)/slot_b_good.build images/slot_init.sh $(BUILD)/qguard-wdt | $(BUILD)
-	source $(QNX_ENV) && mkifs -v $(BUILD)/slot_b_good.build $(BUILD)/SLOT_B_GOOD.EFI > $(BUILD)/slot_b_good.mkifs.log 2>&1
-	@mv -f procnto-smp-instr.sym $(BUILD)/procnto-slot-b-good.sym 2>/dev/null || true
+$(BUILD)/OS_V2.EFI: $(BUILD)/os_v2.build images/slot_init.sh $(BUILD)/qguard-wdt | $(BUILD)
+	source $(QNX_ENV) && mkifs -v $(BUILD)/os_v2.build $@ > $(BUILD)/os_v2.mkifs.log 2>&1
+	@mv -f procnto-smp-instr.sym $(BUILD)/procnto-v2.sym 2>/dev/null || true
 
 $(BUILD)/SLOT_B_HANG.EFI: images/slot_hang.build | $(BUILD)
-	source $(QNX_ENV) && mkifs -v images/slot_hang.build $(BUILD)/SLOT_B_HANG.EFI > $(BUILD)/slot_b_hang.mkifs.log 2>&1
+	source $(QNX_ENV) && mkifs -v images/slot_hang.build $@ > $(BUILD)/slot_b_hang.mkifs.log 2>&1
 	@mv -f procnto-smp-instr.sym $(BUILD)/procnto-slot-b-hang.sym 2>/dev/null || true
 
 # 5. Read-only FAT32 ESP (hosts BOOTX64.EFI ONLY — IFS_A/IFS_B live in raw GPT partitions)
@@ -103,49 +119,82 @@ $(BUILD)/esp.img: $(BUILD)/BOOTX64.EFI | $(BUILD)
 	mmd -i $@ ::/EFI ::/EFI/BOOT
 	mcopy -i $@ $(BUILD)/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 
-# 6. Dual-slot QNX6 /system rootfs (io-sock, VirtIO NIC, DHCP, OpenSSL 3, qguardd) + persistent DATA
-$(BUILD)/root_a.build: images/system.build.in | $(BUILD)
-	sed -e 's/@SLOT@/A/g' -e 's/@VERSION@/1.0.0/g' -e 's/@BUILD@/healthy-baseline/g' \
+# 6. Slot-agnostic QNX6 /system rootfs (io-sock, VirtIO NIC, DHCP, OpenSSL 3, qguardd) + persistent DATA
+$(BUILD)/root_v1.build: images/system.build.in | $(BUILD)
+	sed -e 's/@VERSION@/1.0.0/g' -e 's/@BUILD@/healthy-baseline/g' \
 	    images/system.build.in > $@
 
-$(BUILD)/root_b.build: images/system.build.in | $(BUILD)
-	sed -e 's/@SLOT@/B/g' -e 's/@VERSION@/2.0.0/g' -e 's/@BUILD@/candidate-release/g' \
+$(BUILD)/root_v2.build: images/system.build.in | $(BUILD)
+	sed -e 's/@VERSION@/2.0.0/g' -e 's/@BUILD@/candidate-release/g' \
 	    images/system.build.in > $@
 
-$(BUILD)/root_a.img: $(BUILD)/root_a.build images/dhcpcd_hook.sh $(BUILD)/qguardd | $(BUILD)
-	source $(QNX_ENV) && mkqnx6fsimg -n $(BUILD)/root_a.build $@
+$(BUILD)/root_v1.img: $(BUILD)/root_v1.build images/dhcpcd_hook.sh $(BUILD)/qguardd $(BUILD)/dev-keys/pub.pem | $(BUILD)
+	source $(QNX_ENV) && mkqnx6fsimg -n $(BUILD)/root_v1.build $@
 
-$(BUILD)/root_b.img: $(BUILD)/root_b.build images/dhcpcd_hook.sh $(BUILD)/qguardd | $(BUILD)
-	source $(QNX_ENV) && mkqnx6fsimg -n $(BUILD)/root_b.build $@
+$(BUILD)/root_v2.img: $(BUILD)/root_v2.build images/dhcpcd_hook.sh $(BUILD)/qguardd $(BUILD)/dev-keys/pub.pem | $(BUILD)
+	source $(QNX_ENV) && mkqnx6fsimg -n $(BUILD)/root_v2.build $@
 
 $(BUILD)/data.img: images/data.build | $(BUILD)
 	source $(QNX_ENV) && mkqnx6fsimg -n images/data.build $@
 
-# 7. Full 7-partition GPT disk images (ESP, QGUARD_META, IFS_A, IFS_B, ROOT_A, ROOT_B, DATA)
+# 7. Signed full-OS .qgb update bundles (Ed25519 + SHA-256)
+bundles: $(BUILD)/update-v2.0.0.qgb $(BUILD)/update-v2-hang.qgb $(BUILD)/update-v1-downgrade.qgb
+
+$(BUILD)/update-v2.0.0.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/OS_V2.EFI $(BUILD)/root_v2.img
+	$(BUILD)/qguard-bundle sign --priv $(BUILD)/dev-keys/priv.pem \
+	    --version 2.0.0 --epoch 2 --tries 1 --wdt 8 \
+	    --ifs $(BUILD)/OS_V2.EFI --root $(BUILD)/root_v2.img --out $@
+	$(BUILD)/qguard-bundle verify --pub $(BUILD)/dev-keys/pub.pem $@
+
+$(BUILD)/update-v2-hang.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/SLOT_B_HANG.EFI
+	$(BUILD)/qguard-bundle sign --priv $(BUILD)/dev-keys/priv.pem \
+	    --version 2.0.0-hang --epoch 2 --tries 1 --wdt 6 \
+	    --ifs $(BUILD)/SLOT_B_HANG.EFI --out $@
+	$(BUILD)/qguard-bundle verify --pub $(BUILD)/dev-keys/pub.pem $@
+
+$(BUILD)/update-v1-downgrade.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/OS_V1.EFI $(BUILD)/root_v1.img
+	$(BUILD)/qguard-bundle sign --priv $(BUILD)/dev-keys/priv.pem \
+	    --version 1.0.0 --epoch 1 --tries 1 --wdt 8 \
+	    --ifs $(BUILD)/OS_V1.EFI --root $(BUILD)/root_v1.img --out $@
+	$(BUILD)/qguard-bundle verify --pub $(BUILD)/dev-keys/pub.pem $@
+
+# 8. Full 7-partition GPT disk images (ESP, QGUARD_META, IFS_A, IFS_B, ROOT_A, ROOT_B, DATA)
 disk-hang: $(BUILD)/qguard-disk-hang.img
 $(BUILD)/qguard-disk-hang.img: $(BUILD)/esp.img $(BUILD)/qguard-meta \
-                                $(BUILD)/SLOT_A.EFI $(BUILD)/SLOT_B_HANG.EFI \
-                                $(BUILD)/root_a.img $(BUILD)/root_b.img $(BUILD)/data.img \
+                                $(BUILD)/OS_V1.EFI $(BUILD)/SLOT_B_HANG.EFI \
+                                $(BUILD)/root_v1.img $(BUILD)/root_v2.img $(BUILD)/data.img \
                                 tools/make_gpt_disk.py
 	$(BUILD)/qguard-meta init $(BUILD)/qguard_meta-hang.bin A 10 1 \
-	    $$(stat -c '%s' $(BUILD)/SLOT_A.EFI) $$(stat -c '%s' $(BUILD)/SLOT_B_HANG.EFI)
+	    $$(stat -c '%s' $(BUILD)/OS_V1.EFI) $$(stat -c '%s' $(BUILD)/SLOT_B_HANG.EFI)
 	python3 tools/make_gpt_disk.py \
 	    --esp $(BUILD)/esp.img --meta $(BUILD)/qguard_meta-hang.bin \
-	    --ifs-a $(BUILD)/SLOT_A.EFI --ifs-b $(BUILD)/SLOT_B_HANG.EFI \
-	    --root-a $(BUILD)/root_a.img --root-b $(BUILD)/root_b.img --data $(BUILD)/data.img \
+	    --ifs-a $(BUILD)/OS_V1.EFI --ifs-b $(BUILD)/SLOT_B_HANG.EFI \
+	    --root-a $(BUILD)/root_v1.img --root-b $(BUILD)/root_v2.img --data $(BUILD)/data.img \
 	    --out $@
 
 disk-good: $(BUILD)/qguard-disk-good.img
 $(BUILD)/qguard-disk-good.img: $(BUILD)/esp.img $(BUILD)/qguard-meta \
-                                $(BUILD)/SLOT_A.EFI $(BUILD)/SLOT_B_GOOD.EFI \
-                                $(BUILD)/root_a.img $(BUILD)/root_b.img $(BUILD)/data.img \
+                                $(BUILD)/OS_V1.EFI $(BUILD)/OS_V2.EFI \
+                                $(BUILD)/root_v1.img $(BUILD)/root_v2.img $(BUILD)/data.img \
                                 tools/make_gpt_disk.py
 	$(BUILD)/qguard-meta init $(BUILD)/qguard_meta-good.bin A 10 1 \
-	    $$(stat -c '%s' $(BUILD)/SLOT_A.EFI) $$(stat -c '%s' $(BUILD)/SLOT_B_GOOD.EFI)
+	    $$(stat -c '%s' $(BUILD)/OS_V1.EFI) $$(stat -c '%s' $(BUILD)/OS_V2.EFI)
 	python3 tools/make_gpt_disk.py \
 	    --esp $(BUILD)/esp.img --meta $(BUILD)/qguard_meta-good.bin \
-	    --ifs-a $(BUILD)/SLOT_A.EFI --ifs-b $(BUILD)/SLOT_B_GOOD.EFI \
-	    --root-a $(BUILD)/root_a.img --root-b $(BUILD)/root_b.img --data $(BUILD)/data.img \
+	    --ifs-a $(BUILD)/OS_V1.EFI --ifs-b $(BUILD)/OS_V2.EFI \
+	    --root-a $(BUILD)/root_v1.img --root-b $(BUILD)/root_v2.img --data $(BUILD)/data.img \
+	    --out $@
+
+disk-ota: $(BUILD)/qguard-disk-ota.img
+$(BUILD)/qguard-disk-ota.img: $(BUILD)/esp.img $(BUILD)/qguard-meta \
+                               $(BUILD)/OS_V1.EFI $(BUILD)/root_v1.img $(BUILD)/data.img \
+                               tools/make_gpt_disk.py
+	$(BUILD)/qguard-meta init $(BUILD)/qguard_meta-ota.bin A 10 1 \
+	    $$(stat -c '%s' $(BUILD)/OS_V1.EFI) $$(stat -c '%s' $(BUILD)/OS_V1.EFI)
+	python3 tools/make_gpt_disk.py \
+	    --esp $(BUILD)/esp.img --meta $(BUILD)/qguard_meta-ota.bin \
+	    --ifs-a $(BUILD)/OS_V1.EFI --ifs-b $(BUILD)/OS_V1.EFI \
+	    --root-a $(BUILD)/root_v1.img --root-b $(BUILD)/root_v1.img --data $(BUILD)/data.img \
 	    --out $@
 
 run-hang: disk-hang
@@ -154,7 +203,10 @@ run-hang: disk-hang
 run-good: disk-good
 	./tools/run_qemu.sh $(BUILD)/qguard-disk-good.img
 
-smoke: disk-hang disk-good
+run-ota: disk-ota bundles
+	./tools/run_qemu.sh $(BUILD)/qguard-disk-ota.img
+
+smoke: disk-hang disk-good disk-ota bundles
 	python3 tests/smoke_test.py
 
 clean:

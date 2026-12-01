@@ -1,8 +1,8 @@
-# Unified QNX 8.0 x86_64 UEFI IFS Template — Slot @SLOT@ (v@VERSION@)
+# Unified Slot-Agnostic QNX 8.0 x86_64 UEFI IFS Template (v@VERSION@)
 #
-# Instantiated by Makefile into build/slot_a.build and build/slot_b_good.build.
-# Uses qguard-wdt part <ROLE> to resolve ROOT_A/ROOT_B and DATA dynamically via
-# GPT Unique Partition GUIDs (zero hardcoded partition indices).
+# Identical binary image runs cleanly from either IFS_A or IFS_B:
+# slot-init.sh queries QGUARD_META (`qguard-wdt booted-slot`) to detect which
+# slot UEFI booted, then resolves ROOT_A/ROOT_B and DATA via GPT Unique GUIDs.
 
 [search=${QNX_TARGET}/x86_64:${QNX_TARGET}/x86_64/boot/sys:build]
 [image=64m]
@@ -25,7 +25,7 @@
     reopen /dev/ser1
 
     display_msg "========================================================"
-    display_msg "[QNX-SLOT-@SLOT@] Booting QNX Neutrino 8.0 (Slot @SLOT@ - v@VERSION@)"
+    display_msg "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v@VERSION@)"
     display_msg "========================================================"
 
     pci-server --aspace-enable --config=/proc/boot/pci_server.cfg
@@ -34,8 +34,8 @@
     devb-ahci blk cache=16M,auto=partition
     waitfor /dev/hd0 8
 
-    # Run POSIX ksh init script so mount failures abort BEFORE committing slot
-    /bin/sh /proc/boot/slot-init.sh @SLOT@ @ROOT_ROLE@
+    # Run POSIX ksh init script so mount/network/daemon failures abort BEFORE committing slot
+    /bin/sh /proc/boot/slot-init.sh
 
     [+session] ksh -i &
 }

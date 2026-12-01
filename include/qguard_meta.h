@@ -218,6 +218,13 @@ static inline char qguard_slot_char(uint8_t slot)
     return (slot == QGUARD_SLOT_A) ? 'A' : (slot == QGUARD_SLOT_B ? 'B' : '?');
 }
 
+/* Slot booted by UEFI for the current metadata state (pending_slot during TRIAL, else active_slot) */
+static inline uint8_t qguard_meta_booted_slot(const qguard_meta_t *m)
+{
+    if (!m) return QGUARD_SLOT_A;
+    return (m->state == QGUARD_STATE_TRIAL) ? m->pending_slot : m->active_slot;
+}
+
 /*
  * Convert seconds to per-stage 20-bit preload for QEMU i6300esb at 1 kHz scale.
  * QEMU formula per stage: ns = preload * (1 << 15) * 30 = preload * 983,040 ns.

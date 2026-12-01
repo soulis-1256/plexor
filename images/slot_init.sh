@@ -1,20 +1,20 @@
 #!/bin/sh
-# slot_init.sh - Per-slot QNX 8.0 boot initialization executed from IFS
-# Usage: slot-init.sh <SLOT:A|B> <ROOT_ROLE:ROOT_A|ROOT_B>
+# slot_init.sh - Slot-agnostic QNX 8.0 boot initialization executed from IFS
 #
-# Runs with `set -e` BEFORE qguard-wdt commit so any rootfs mount, entropy,
-# io-sock/VirtIO NIC, DHCP, or qguardd bind failure aborts prior to commit,
-# allowing the hardware watchdog to trigger automatic rollback on TRIAL boots.
+# Detects the UEFI-booted slot dynamically from QGUARD_META, resolves the
+# matching ROOT_A/ROOT_B and DATA partitions by GPT Unique GUID, brings up
+# entropy, io-sock/VirtIO networking, DHCP, and qguardd (/dev/ota + HTTP :8080)
+# BEFORE committing the slot and disarming the hardware watchdog.
 set -e
 
-SLOT="$1"
-ROOT_ROLE="$2"
+SLOT="$(qguard-wdt booted-slot)"
+ROOT_ROLE="ROOT_${SLOT}"
 
 # Resolve QNX block device nodes dynamically from GPT Unique Partition GUIDs
 ROOT_DEV="$(qguard-wdt part "${ROOT_ROLE}")"
 DATA_DEV="$(qguard-wdt part DATA)"
 
-echo "[QNX-SLOT-${SLOT}] GPT-resolved ${ROOT_ROLE} -> ${ROOT_DEV}, DATA -> ${DATA_DEV}"
+echo "[QNX-SLOT-${SLOT}] Booted Slot ${SLOT}: GPT-resolved ${ROOT_ROLE} -> ${ROOT_DEV}, DATA -> ${DATA_DEV}"
 
 waitfor "${ROOT_DEV}" 5
 mount -t qnx6 "${ROOT_DEV}" /system
@@ -42,8 +42,9 @@ dhcpcd -4 -A -L -t 10 -w -f /system/etc/dhcpcd.conf -c /system/etc/dhcpcd-hook.s
 echo "[QNX-SLOT-${SLOT}] Network interface vtnet0 configured:"
 ifconfig vtnet0
 
-# Start QGuard status daemon (binds & listens on :8080 BEFORE daemonizing)
-qguardd -b -p 8080
+# Start QGuard OTA daemon (/dev/ota/* resource manager + HTTP :8080; binds BEFORE daemonizing)
+qguardd -b -s "${SLOT}" -p 8080 -k /system/etc/qguard_pub.pem
+waitfor /dev/ota/status 5
 
 qguard-wdt status
 qguard-wdt commit "${SLOT}"

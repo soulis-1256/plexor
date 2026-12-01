@@ -1,9 +1,8 @@
-# Unified QNX 8.0 /system QNX6 RootFS Template — Slot @SLOT@ (v@VERSION@)
+# Unified Slot-Agnostic QNX 8.0 /system QNX6 RootFS Template (v@VERSION@)
 #
-# Instantiated by Makefile into build/root_a.build and build/root_b.build, then
-# assembled with mkqnx6fsimg into 32 MiB ROOT_A / ROOT_B partitions.
-# Keeps early-boot IFS_A / IFS_B lean (~5 MiB) while placing networking, crypto,
-# and QGuard userspace daemons cleanly inside the A/B-switched /system slot.
+# Instantiated by Makefile into build/root_v1.build and build/root_v2.build,
+# then assembled with mkqnx6fsimg into 32 MiB slot-agnostic QNX6 images.
+# The exact same signed bundle can be flashed to either Slot A or Slot B.
 
 [num_sectors=65536]
 [search=${QNX_TARGET}/x86_64:${QNX_TARGET}:build]
@@ -15,10 +14,11 @@
 [type=dir dperms=0755] lib/dll
 
 [perms=0444] etc/slot-release = {
-SLOT=@SLOT@
 VERSION=@VERSION@
 BUILD=@BUILD@
 }
+
+[perms=0444] etc/qguard_pub.pem=dev-keys/pub.pem
 
 [perms=0444] etc/qcrypto.conf = {
 openssl-3 tags=*
@@ -41,7 +41,7 @@ nohook lookup-hostname
 [perms=0755] sbin/route=sbin/route
 [perms=0755] sbin/ping=sbin/ping
 
-# QGuard OTA & telemetry daemon
+# QGuard OTA & telemetry daemon (/dev/ota + HTTP :8080)
 [perms=0755] sbin/qguardd=qguardd
 
 # Shared libraries (networking + OpenSSL 3 / qcrypto)

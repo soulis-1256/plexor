@@ -1,8 +1,9 @@
 /*
  * qguard_status.c - Live JSON status serializer for QGuard (QNX 8.0)
  *
- * Collects live slot identity, raw GPT ping-pong QGUARD_META state (both copies),
- * and hardware watchdog registers via qguard_wdt_hal into a strict JSON payload.
+ * Collects immutable running slot identity, live OTA state, raw GPT ping-pong
+ * QGUARD_META state (both copies), and hardware watchdog registers via
+ * qguard_wdt_hal into a strict JSON payload shared by HTTP and /dev/ota/status.
  */
 
 #include <errno.h>
@@ -71,22 +72,18 @@ static void copy_str_bounded(char *dst, size_t cap, const char *src)
         return;
     }
     size_t n = strlen(src);
-    if (n >= cap) {
-        n = cap - 1u;
-    }
+    if (n >= cap) n = cap - 1u;
     memcpy(dst, src, n);
     dst[n] = '\0';
 }
 
 static void parse_slot_release(
     const char *path,
-    char *slot_out, size_t slot_cap,
-    char *ver_out,  size_t ver_cap,
-    char *bld_out,  size_t bld_cap)
+    char *ver_out, size_t ver_cap,
+    char *bld_out, size_t bld_cap)
 {
-    copy_str_bounded(slot_out, slot_cap, "unknown");
-    copy_str_bounded(ver_out,  ver_cap,  "unknown");
-    copy_str_bounded(bld_out,  bld_cap,  "unknown");
+    copy_str_bounded(ver_out, ver_cap, "unknown");
+    copy_str_bounded(bld_out, bld_cap, "unknown");
 
     if (!path) return;
     FILE *fp = fopen(path, "r");
@@ -98,9 +95,7 @@ static void parse_slot_release(
         while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
             line[--n] = '\0';
         }
-        if (strncmp(line, "SLOT=", 5) == 0) {
-            copy_str_bounded(slot_out, slot_cap, line + 5);
-        } else if (strncmp(line, "VERSION=", 8) == 0) {
+        if (strncmp(line, "VERSION=", 8) == 0) {
             copy_str_bounded(ver_out, ver_cap, line + 8);
         } else if (strncmp(line, "BUILD=", 6) == 0) {
             copy_str_bounded(bld_out, bld_cap, line + 6);
@@ -109,26 +104,21 @@ static void parse_slot_release(
     fclose(fp);
 }
 
-int qguard_status_format_json(
-    char *out_json,
-    size_t out_cap,
-    const char *disk_dev,
-    const char *slot_release_path)
+int qguard_status_format_json(char *out_json, size_t out_cap, qguard_ota_ctx_t *ctx)
 {
-    if (!out_json || out_cap < 64u || !disk_dev) {
+    if (!out_json || out_cap < 64u || !ctx || !ctx->disk_dev) {
         errno = EINVAL;
         return -1;
     }
 
-    char running_slot[16];
     char version[64];
     char build_id[64];
-    parse_slot_release(slot_release_path,
-                       running_slot, sizeof(running_slot),
-                       version, sizeof(version),
-                       build_id, sizeof(build_id));
+    parse_slot_release(ctx->slot_release_path, version, sizeof(version), build_id, sizeof(build_id));
 
-    int fd = open(disk_dev, O_RDONLY);
+    qguard_ota_progress_t prog;
+    qguard_ota_get_progress(ctx, &prog);
+
+    int fd = open(ctx->disk_dev, O_RDONLY);
     if (fd < 0) {
         return -1;
     }
@@ -162,14 +152,25 @@ int qguard_status_format_json(
     }
 
     const qguard_meta_t *cur = &pair.current;
+    char slot_str[2] = { qguard_slot_char(ctx->running_slot), '\0' };
     json_writer_t jw = { .buf = out_json, .cap = out_cap, .len = 0, .overflow = 0 };
 
     jw_appendf(&jw, "{\"running_slot\":");
-    jw_append_escaped_str(&jw, running_slot);
+    jw_append_escaped_str(&jw, slot_str);
     jw_appendf(&jw, ",\"version\":");
     jw_append_escaped_str(&jw, version);
     jw_appendf(&jw, ",\"build\":");
     jw_append_escaped_str(&jw, build_id);
+
+    jw_appendf(&jw,
+        ",\"ota\":{\"in_progress\":%s,\"bytes_written\":%llu,\"total_bytes\":%llu,\"last_result\":",
+        prog.in_progress ? "true" : "false",
+        (unsigned long long)prog.bytes_written,
+        (unsigned long long)prog.total_bytes);
+    jw_append_escaped_str(&jw, prog.last_result);
+    jw_appendf(&jw, ",\"last_version\":");
+    jw_append_escaped_str(&jw, prog.last_version);
+    jw_appendf(&jw, "}");
 
     jw_appendf(&jw,
         ",\"meta\":{\"meta_lba\":%llu,\"active_copy\":%d,"

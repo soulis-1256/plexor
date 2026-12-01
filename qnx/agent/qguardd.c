@@ -1,20 +1,27 @@
 /*
  * qguardd.c - QGuard Target OTA & Telemetry Daemon (QNX 8.0)
  *
- * Exposes a bounded HTTP/1.1 TCP endpoint on :8080 (configurable via -p)
- * backed by QNX io-sock:
- *   GET /status  - Live JSON snapshot (slot, ping-pong QGUARD_META, hardware WDT)
- *   GET /health  - Lightweight liveness probe
+ * Exposes:
+ *   1. Native QNX resource manager: /dev/ota/status (JSON) & /dev/ota/ctl
+ *   2. Bounded HTTP/1.1 TCP endpoint on :8080 (configurable via -p):
+ *        GET  /health             - Lightweight liveness probe
+ *        GET  /status             - Live JSON telemetry (slot, OTA, ping-pong meta, WDT)
+ *        POST /update[?reboot=1]  - Streaming signed .qgb bundle verifier & inactive-slot flasher
+ *        POST /reboot             - Clean filesystem sync & system reboot
  *
- * Daemonization (-b) binds and listens BEFORE forking so boot scripts receive
- * an immediate failure on bind error and zero readiness race once -b returns.
+ * Daemonization (-b) binds and listens on TCP BEFORE forking, then attaches
+ * /dev/ota/status + /dev/ota/ctl and spawns the resource manager dispatch
+ * thread inside the daemon process (avoiding POSIX fork-after-pthread hazards).
  */
 
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,19 +30,59 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+#include "qguard_meta.h"
+#include "qguard_meta_io.h"
+#include "qguard_ota.h"
+#include "qguard_resmgr.h"
 #include "qguard_status.h"
 
-#define QGUARDD_DEFAULT_PORT   8080u
-#define QGUARDD_MAX_REQ_HDR    4096u
-#define QGUARDD_MAX_BODY_BUF   4096u
-#define QGUARDD_IO_TIMEOUT_SEC 5
+#define QGUARDD_DEFAULT_PORT     8080u
+#define QGUARDD_MAX_REQ_HDR      4096u
+#define QGUARDD_MAX_BODY_BUF     4096u
+#define QGUARDD_HDR_TIMEOUT_SEC  5
+#define QGUARDD_OTA_TIMEOUT_SEC  30
+#define QGUARDD_MAX_WORKERS      4
 
 static volatile sig_atomic_t g_stop = 0;
+static atomic_int g_active_workers = 0;
+
+typedef struct {
+    int               cfd;
+    qguard_ota_ctx_t *ota_ctx;
+} http_worker_arg_t;
 
 static void handle_term(int sig)
 {
     (void)sig;
     g_stop = 1;
+}
+
+static int parse_slot_arg(const char *s)
+{
+    if (!s) return -1;
+    if (s[0] == 'A' || s[0] == 'a' || s[0] == '0') return QGUARD_SLOT_A;
+    if (s[0] == 'B' || s[0] == 'b' || s[0] == '1') return QGUARD_SLOT_B;
+    return -1;
+}
+
+static int detect_running_slot(const char *disk_dev, uint8_t *out_slot)
+{
+    int fd = open(disk_dev, O_RDONLY);
+    if (fd < 0) return -1;
+
+    uint64_t meta_off = 0;
+    qguard_meta_pair_t pair;
+    int rc = qguard_meta_io_resolve(fd, &meta_off);
+    if (rc == 0) {
+        rc = qguard_meta_io_read(fd, meta_off, &pair);
+    }
+    close(fd);
+    if (rc != 0 || pair.active_copy < 0) {
+        errno = EBADMSG;
+        return -1;
+    }
+    *out_slot = qguard_meta_booted_slot(&pair.current);
+    return 0;
 }
 
 static int send_all(int fd, const void *buf, size_t len)
@@ -71,71 +118,301 @@ static void send_http_json(int cfd, int status_code, const char *reason, const c
     }
 }
 
-static void handle_client(int cfd, const char *disk_dev, const char *slot_release_path)
+static void graceful_close_after_early_error(int cfd)
 {
-    struct timeval tv = { .tv_sec = QGUARDD_IO_TIMEOUT_SEC, .tv_usec = 0 };
+    /*
+     * RFC 9112 Section 9.6: when rejecting a POST body early (e.g., 403 bad
+     * signature or 409 downgrade after reading only the 256-byte header),
+     * half-close writes first and briefly drain unread request bytes so the
+     * peer receives the HTTP error cleanly instead of a TCP RST.
+     */
+    (void)shutdown(cfd, SHUT_WR);
+    struct timeval drain_tv = { .tv_sec = 0, .tv_usec = 300000 };
+    (void)setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &drain_tv, sizeof(drain_tv));
+
+    uint8_t sink[8192];
+    size_t drained = 0;
+    const size_t max_drain = 512u * 1024u;
+    while (drained < max_drain) {
+        ssize_t n = recv(cfd, sink, sizeof(sink), 0);
+        if (n <= 0) break;
+        drained += (size_t)n;
+    }
+}
+
+static int has_expect_100_continue(const char *hdr_buf, size_t hdr_len)
+{
+    const char *p = hdr_buf;
+    const char *end = hdr_buf + hdr_len;
+    while (p < end) {
+        const char *eol = (const char *)memchr(p, '\n', (size_t)(end - p));
+        size_t line_len = eol ? (size_t)(eol - p) : (size_t)(end - p);
+        if (line_len >= 7u && strncasecmp(p, "Expect:", 7u) == 0) {
+            const char *v = p + 7u;
+            const char *lend = p + line_len;
+            while (v < lend && (*v == ' ' || *v == '\t')) v++;
+            if ((size_t)(lend - v) >= 12u && strncasecmp(v, "100-continue", 12u) == 0) {
+                return 1;
+            }
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    return 0;
+}
+
+static int parse_content_length(const char *hdr_buf, size_t hdr_len, uint64_t *out_len)
+{
+    const char *p = hdr_buf;
+    const char *end = hdr_buf + hdr_len;
+    while (p < end) {
+        const char *eol = (const char *)memchr(p, '\n', (size_t)(end - p));
+        size_t line_len = eol ? (size_t)(eol - p) : (size_t)(end - p);
+
+        if (line_len > 15u && strncasecmp(p, "Content-Length:", 15u) == 0) {
+            const char *v = p + 15u;
+            const char *lend = p + line_len;
+            while (v < lend && (*v == ' ' || *v == '\t')) v++;
+            if (v >= lend || !isdigit((unsigned char)*v)) {
+                return -1;
+            }
+            char tmp[32];
+            size_t tlen = 0;
+            while (v < lend && isdigit((unsigned char)*v) && tlen < sizeof(tmp) - 1u) {
+                tmp[tlen++] = *v++;
+            }
+            tmp[tlen] = '\0';
+            while (v < lend && (*v == ' ' || *v == '\t' || *v == '\r')) v++;
+            if (v != lend) return -1;
+
+            errno = 0;
+            unsigned long long val = strtoull(tmp, NULL, 10);
+            if (errno != 0) return -1;
+            *out_len = (uint64_t)val;
+            return 0;
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    return -1;
+}
+
+typedef struct {
+    int            cfd;
+    const uint8_t *prefetched;
+    size_t         prefetched_len;
+    size_t         prefetched_pos;
+} http_body_stream_t;
+
+static int http_body_read(void *vctx, void *buf, size_t len)
+{
+    http_body_stream_t *st = (http_body_stream_t *)vctx;
+    uint8_t *dst = (uint8_t *)buf;
+    size_t done = 0;
+
+    if (st->prefetched_pos < st->prefetched_len) {
+        size_t avail = st->prefetched_len - st->prefetched_pos;
+        size_t take = (avail < len) ? avail : len;
+        memcpy(dst, st->prefetched + st->prefetched_pos, take);
+        st->prefetched_pos += take;
+        done += take;
+    }
+
+    while (done < len) {
+        ssize_t n = recv(st->cfd, dst + done, len - done, 0);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) {
+            errno = EPIPE;
+            return -1;
+        }
+        done += (size_t)n;
+    }
+    return 0;
+}
+
+static void map_ota_error_to_http(qguard_ota_err_t err, int *code, const char **reason)
+{
+    switch (err) {
+    case QGUARD_OTA_ERR_BAD_HEADER:    *code = 400; *reason = "Bad Request";           return;
+    case QGUARD_OTA_ERR_BAD_SIGNATURE: *code = 403; *reason = "Forbidden";             return;
+    case QGUARD_OTA_ERR_DOWNGRADE:     *code = 409; *reason = "Conflict";              return;
+    case QGUARD_OTA_ERR_BUSY:          *code = 409; *reason = "Conflict";              return;
+    case QGUARD_OTA_ERR_BAD_HASH:      *code = 422; *reason = "Unprocessable Entity";  return;
+    default:                           *code = 500; *reason = "Internal Server Error"; return;
+    }
+}
+
+static int handle_client(int cfd, qguard_ota_ctx_t *ota_ctx)
+{
+    struct timeval tv = { .tv_sec = QGUARDD_HDR_TIMEOUT_SEC, .tv_usec = 0 };
     (void)setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     (void)setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
     char req[QGUARDD_MAX_REQ_HDR];
     size_t total = 0;
-    int header_complete = 0;
+    const char *hdr_end = NULL;
 
     while (total < sizeof(req) - 1u) {
         ssize_t n = recv(cfd, req + total, sizeof(req) - 1u - total, 0);
         if (n < 0) {
             if (errno == EINTR) continue;
-            return;
+            return 0;
         }
         if (n == 0) break;
         total += (size_t)n;
         req[total] = '\0';
-        if (strstr(req, "\r\n\r\n") != NULL) {
-            header_complete = 1;
-            break;
-        }
+        hdr_end = strstr(req, "\r\n\r\n");
+        if (hdr_end != NULL) break;
     }
 
-    if (!header_complete) {
+    if (!hdr_end) {
         static const char bad[] = "{\"error\":\"incomplete_or_oversized_request\"}\n";
         send_http_json(cfd, 400, "Bad Request", bad, sizeof(bad) - 1u);
-        return;
+        return 0;
     }
 
+    size_t hdr_bytes = (size_t)(hdr_end - req) + 4u;
     char method[16];
-    char path[128];
-    if (sscanf(req, "%15s %127s", method, path) != 2) {
+    char target[128];
+    if (sscanf(req, "%15s %127s", method, target) != 2) {
         static const char bad[] = "{\"error\":\"malformed_request_line\"}\n";
         send_http_json(cfd, 400, "Bad Request", bad, sizeof(bad) - 1u);
-        return;
+        return 0;
     }
 
-    if (strcmp(method, "GET") != 0) {
-        static const char deny[] = "{\"error\":\"method_not_allowed\"}\n";
-        send_http_json(cfd, 405, "Method Not Allowed", deny, sizeof(deny) - 1u);
-        return;
+    /* Separate path and optional query string */
+    const char *query = strchr(target, '?');
+    char path[128];
+    if (query) {
+        size_t plen = (size_t)(query - target);
+        if (plen >= sizeof(path)) plen = sizeof(path) - 1u;
+        memcpy(path, target, plen);
+        path[plen] = '\0';
+        query++;
+    } else {
+        snprintf(path, sizeof(path), "%s", target);
     }
 
-    if (strcmp(path, "/health") == 0) {
-        static const char ok[] = "{\"ok\":true}\n";
-        send_http_json(cfd, 200, "OK", ok, sizeof(ok) - 1u);
-        return;
-    }
-
-    if (strcmp(path, "/status") == 0) {
-        char body[QGUARDD_MAX_BODY_BUF];
-        int blen = qguard_status_format_json(body, sizeof(body), disk_dev, slot_release_path);
-        if (blen < 0) {
-            static const char err[] = "{\"error\":\"status_read_failed\"}\n";
-            send_http_json(cfd, 500, "Internal Server Error", err, sizeof(err) - 1u);
-            return;
+    if (strcmp(method, "GET") == 0) {
+        if (strcmp(path, "/health") == 0) {
+            static const char ok[] = "{\"ok\":true}\n";
+            send_http_json(cfd, 200, "OK", ok, sizeof(ok) - 1u);
+            return 0;
         }
-        send_http_json(cfd, 200, "OK", body, (size_t)blen);
-        return;
+        if (strcmp(path, "/status") == 0) {
+            char body[QGUARDD_MAX_BODY_BUF];
+            int blen = qguard_status_format_json(body, sizeof(body), ota_ctx);
+            if (blen < 0) {
+                static const char err[] = "{\"error\":\"status_read_failed\"}\n";
+                send_http_json(cfd, 500, "Internal Server Error", err, sizeof(err) - 1u);
+                return 0;
+            }
+            send_http_json(cfd, 200, "OK", body, (size_t)blen);
+            return 0;
+        }
+        static const char nf[] = "{\"error\":\"not_found\"}\n";
+        send_http_json(cfd, 404, "Not Found", nf, sizeof(nf) - 1u);
+        return 0;
     }
 
-    static const char nf[] = "{\"error\":\"not_found\"}\n";
-    send_http_json(cfd, 404, "Not Found", nf, sizeof(nf) - 1u);
+    if (strcmp(method, "POST") == 0) {
+        if (strcmp(path, "/reboot") == 0) {
+            static const char ok[] = "{\"ok\":true,\"rebooting\":true}\n";
+            send_http_json(cfd, 200, "OK", ok, sizeof(ok) - 1u);
+            return 1; /* Caller closes socket and triggers clean reboot */
+        }
+
+        if (strcmp(path, "/update") == 0) {
+            uint64_t content_len = 0;
+            if (parse_content_length(req, hdr_bytes, &content_len) != 0) {
+                static const char bad[] = "{\"error\":\"missing_or_invalid_content_length\"}\n";
+                send_http_json(cfd, 400, "Bad Request", bad, sizeof(bad) - 1u);
+                graceful_close_after_early_error(cfd);
+                return 0;
+            }
+
+            if (has_expect_100_continue(req, hdr_bytes)) {
+                static const char cont[] = "HTTP/1.1 100 Continue\r\n\r\n";
+                (void)send_all(cfd, cont, sizeof(cont) - 1u);
+            }
+
+            /* Increase socket timeout for multi-megabyte streaming flash */
+            struct timeval ota_tv = { .tv_sec = QGUARDD_OTA_TIMEOUT_SEC, .tv_usec = 0 };
+            (void)setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &ota_tv, sizeof(ota_tv));
+            (void)setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &ota_tv, sizeof(ota_tv));
+
+            http_body_stream_t stream = {
+                .cfd            = cfd,
+                .prefetched     = (const uint8_t *)(req + hdr_bytes),
+                .prefetched_len = total - hdr_bytes,
+                .prefetched_pos = 0,
+            };
+
+            qguard_ota_result_t res;
+            qguard_ota_err_t err = qguard_ota_install_stream(
+                ota_ctx, content_len, http_body_read, &stream, &res);
+
+            if (err != QGUARD_OTA_OK) {
+                int code = 500;
+                const char *reason = "Internal Server Error";
+                map_ota_error_to_http(err, &code, &reason);
+                char body[256];
+                int n = snprintf(body, sizeof(body),
+                                 "{\"ok\":false,\"error\":\"%s\"}\n", res.detail);
+                if (n > 0 && (size_t)n < sizeof(body)) {
+                    send_http_json(cfd, code, reason, body, (size_t)n);
+                }
+                graceful_close_after_early_error(cfd);
+                return 0;
+            }
+
+            int want_reboot = (query && strstr(query, "reboot=1") != NULL) ? 1 : 0;
+            char body[256];
+            int n = snprintf(body, sizeof(body),
+                "{\"ok\":true,\"staged_slot\":\"%c\",\"version\":\"%s\","
+                "\"epoch\":%u,\"seq\":%llu,\"copy\":%d,\"rebooting\":%s}\n",
+                qguard_slot_char(res.staged_slot),
+                res.version,
+                (unsigned)res.epoch,
+                (unsigned long long)res.seq,
+                res.written_copy,
+                want_reboot ? "true" : "false");
+            if (n > 0 && (size_t)n < sizeof(body)) {
+                send_http_json(cfd, 200, "OK", body, (size_t)n);
+            }
+            return want_reboot;
+        }
+
+        static const char nf[] = "{\"error\":\"not_found\"}\n";
+        send_http_json(cfd, 404, "Not Found", nf, sizeof(nf) - 1u);
+        return 0;
+    }
+
+    static const char deny[] = "{\"error\":\"method_not_allowed\"}\n";
+    send_http_json(cfd, 405, "Method Not Allowed", deny, sizeof(deny) - 1u);
+    return 0;
+}
+
+static void *http_worker_main(void *arg)
+{
+    http_worker_arg_t *w = (http_worker_arg_t *)arg;
+    int cfd = w->cfd;
+    qguard_ota_ctx_t *ota_ctx = w->ota_ctx;
+    free(w);
+
+    int want_reboot = handle_client(cfd, ota_ctx);
+    close(cfd);
+    atomic_fetch_sub(&g_active_workers, 1);
+
+    if (want_reboot) {
+        /* Brief pause so HTTP 200 FIN flushes over VirtIO before reset */
+        usleep(150000);
+        qguard_ota_reboot_now();
+    }
+    return NULL;
 }
 
 static int open_listen_socket(uint16_t port)
@@ -205,10 +482,12 @@ int main(int argc, char **argv)
     uint16_t port = (uint16_t)QGUARDD_DEFAULT_PORT;
     const char *disk_dev = "/dev/hd0";
     const char *slot_release = "/system/etc/slot-release";
+    const char *pubkey_path = "/system/etc/qguard_pub.pem";
+    int slot_override = -1;
     int background = 0;
 
     int opt;
-    while ((opt = getopt(argc, argv, "bp:d:r:")) != -1) {
+    while ((opt = getopt(argc, argv, "bp:d:r:k:s:")) != -1) {
         switch (opt) {
         case 'b':
             background = 1;
@@ -228,10 +507,31 @@ int main(int argc, char **argv)
         case 'r':
             slot_release = optarg;
             break;
+        case 'k':
+            pubkey_path = optarg;
+            break;
+        case 's':
+            slot_override = parse_slot_arg(optarg);
+            if (slot_override < 0) {
+                fprintf(stderr, "[qguardd] Invalid slot: %s (expected A or B)\n", optarg);
+                return 1;
+            }
+            break;
         default:
-            fprintf(stderr, "Usage: %s [-b] [-p port] [-d disk_dev] [-r slot_release]\n", argv[0]);
+            fprintf(stderr,
+                    "Usage: %s [-b] [-s A|B] [-p port] [-d disk_dev] [-r slot_release] [-k pubkey.pem]\n",
+                    argv[0]);
             return 1;
         }
+    }
+
+    uint8_t running_slot = QGUARD_SLOT_A;
+    if (slot_override >= 0) {
+        running_slot = (uint8_t)slot_override;
+    } else if (detect_running_slot(disk_dev, &running_slot) != 0) {
+        fprintf(stderr, "[qguardd] Failed to determine booted slot from %s: %s\n",
+                disk_dev, strerror(errno));
+        return 1;
     }
 
     signal(SIGPIPE, SIG_IGN);
@@ -243,10 +543,25 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    printf("[qguardd] Listening on 0.0.0.0:%u (disk=%s)\n", (unsigned)port, disk_dev);
+    printf("[qguardd] Listening on 0.0.0.0:%u (slot=%c, disk=%s, pubkey=%s)\n",
+           (unsigned)port, qguard_slot_char(running_slot), disk_dev, pubkey_path);
     fflush(stdout);
 
+    /* Fork BEFORE attaching /dev/ota nodes and spawning threads */
     if (background && daemonize_after_listen() != 0) {
+        close(lfd);
+        return 1;
+    }
+
+    qguard_ota_ctx_t ota_ctx;
+    if (qguard_ota_ctx_init(&ota_ctx, running_slot, disk_dev, slot_release, pubkey_path) != 0) {
+        close(lfd);
+        return 1;
+    }
+
+    qguard_resmgr_t *rm = NULL;
+    if (qguard_resmgr_start(&ota_ctx, &rm) != 0) {
+        qguard_ota_ctx_destroy(&ota_ctx);
         close(lfd);
         return 1;
     }
@@ -257,10 +572,35 @@ int main(int argc, char **argv)
             if (errno == EINTR) continue;
             break;
         }
-        handle_client(cfd, disk_dev, slot_release);
-        close(cfd);
+        if (atomic_load(&g_active_workers) >= QGUARDD_MAX_WORKERS) {
+            static const char busy[] = "{\"error\":\"too_many_connections\"}\n";
+            send_http_json(cfd, 503, "Service Unavailable", busy, sizeof(busy) - 1u);
+            close(cfd);
+            continue;
+        }
+        http_worker_arg_t *w = (http_worker_arg_t *)malloc(sizeof(*w));
+        if (!w) {
+            close(cfd);
+            continue;
+        }
+        w->cfd = cfd;
+        w->ota_ctx = &ota_ctx;
+        atomic_fetch_add(&g_active_workers, 1);
+
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        pthread_t tid;
+        if (pthread_create(&tid, &attr, http_worker_main, w) != 0) {
+            atomic_fetch_sub(&g_active_workers, 1);
+            free(w);
+            close(cfd);
+        }
+        pthread_attr_destroy(&attr);
     }
 
+    qguard_resmgr_stop(rm);
+    qguard_ota_ctx_destroy(&ota_ctx);
     close(lfd);
     return 0;
 }
