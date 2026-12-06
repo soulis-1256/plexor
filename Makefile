@@ -33,12 +33,14 @@ all uefi tools dev-keys qnx-wdt qnx-agent qnx-verify ifs bundles disk-hang disk-
 	@QGUARD_DOCKER_NAME="qguard-$@-$$$$" ./tools/docker-dev.sh "make $@"
 
 console:
-	@QGUARD_DOCKER_NAME="qguard-console-$$$$" QGUARD_DOCKER_PORTS="$(CONSOLE_PORT):$(CONSOLE_PORT)" \
-	    ./tools/docker-dev.sh "make console CONSOLE_PORT=$(CONSOLE_PORT)"
+	@rc=0; QGUARD_DOCKER_NAME="qguard-console-$$$$" QGUARD_DOCKER_PORTS="$(CONSOLE_PORT):$(CONSOLE_PORT)" \
+	    ./tools/docker-dev.sh "make console CONSOLE_PORT=$(CONSOLE_PORT)" || rc=$$?; \
+	    [ "$$rc" -eq 0 ] || [ "$$rc" -eq 130 ] || exit "$$rc"
 
 console-dev:
-	@QGUARD_DOCKER_NAME="qguard-console-dev-$$$$" QGUARD_DOCKER_PORTS="$(CONSOLE_PORT):$(CONSOLE_PORT) $(VITE_PORT):$(VITE_PORT)" \
-	    ./tools/docker-dev.sh "make console-dev CONSOLE_PORT=$(CONSOLE_PORT) VITE_PORT=$(VITE_PORT)"
+	@rc=0; QGUARD_DOCKER_NAME="qguard-console-dev-$$$$" QGUARD_DOCKER_PORTS="$(CONSOLE_PORT):$(CONSOLE_PORT) $(VITE_PORT):$(VITE_PORT)" \
+	    ./tools/docker-dev.sh "make console-dev CONSOLE_PORT=$(CONSOLE_PORT) VITE_PORT=$(VITE_PORT)" || rc=$$?; \
+	    [ "$$rc" -eq 0 ] || [ "$$rc" -eq 130 ] || exit "$$rc"
 
 image:
 	docker build -t $(DOCKER_IMAGE) .
