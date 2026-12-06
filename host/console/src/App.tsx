@@ -12,7 +12,6 @@ import {
 import { HeaderBar } from './components/HeaderBar';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { ScenarioGuide } from './components/ScenarioGuide';
-import { StatusFooter } from './components/StatusFooter';
 import { SystemDiagram } from './components/SystemDiagram';
 import {
   getActiveSlot,
@@ -131,7 +130,6 @@ export function App() {
     onCleanup(disconnect);
   });
 
-  // Automatically track real QEMU transitions to settle active guided scenarios
   createEffect(() => {
     const run = activeRun();
     if (!run) return;
@@ -250,7 +248,7 @@ export function App() {
         setSecurityChecks((p) => ({ ...p, forged: true }));
         markComplete('02_security', {
           kind: 'ok',
-          text: 'Attack blocked before disk write — forged Ed25519 signature rejected (HTTP 403).',
+          text: 'Blocked before disk write — forged Ed25519 signature rejected (HTTP 403).',
         });
       } else {
         setOutcome('02_security', {
@@ -284,7 +282,11 @@ export function App() {
     }
   };
 
-  const handleRunFaultRollback = async (scenarioId: '03_hang' | '04_selftest', bundleId: string, label: string) => {
+  const handleRunFaultRollback = async (
+    scenarioId: '03_hang' | '04_selftest',
+    bundleId: string,
+    label: string,
+  ) => {
     const baselineSlot = getActiveSlot(state);
     const targetSlot = getStandbySlot(state);
     const baselineRollbacks = state.target?.meta.rollback_count ?? 0;
@@ -351,19 +353,21 @@ export function App() {
   };
 
   return (
-    <div class="app-shell">
+    <div class="editorial-shell">
       <HeaderBar
         state={state}
         sseConnected={sseConnected()}
         busy={busy()}
         inspectorOpen={inspectorOpen()}
+        serialCount={serialLines().length}
         onBoot={() => void handleBoot()}
         onReboot={() => void handleReboot()}
         onResetDisk={() => void handleResetDisk()}
         onToggleInspector={() => setInspectorOpen((v) => !v)}
       />
 
-      <main class="workspace">
+      <main class="editorial-main">
+        <SystemDiagram state={state} />
         <ScenarioGuide
           state={state}
           selectedId={selectedId()}
@@ -381,16 +385,7 @@ export function App() {
           onRunPowerCut={() => void handleRunPowerCut()}
           onColdBoot={() => void handleBoot()}
         />
-
-        <SystemDiagram state={state} />
       </main>
-
-      <StatusFooter
-        state={state}
-        serialCount={serialLines().length}
-        inspectorOpen={inspectorOpen()}
-        onToggleInspector={() => setInspectorOpen((v) => !v)}
-      />
 
       <InspectorDrawer
         open={inspectorOpen()}

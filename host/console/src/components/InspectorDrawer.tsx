@@ -305,7 +305,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                   />
                   <button
                     type="button"
-                    class="action-btn action-secondary"
+                    class="upload-btn"
                     disabled={props.busy || !props.state.vm.agent_reachable}
                     onClick={() => fileInput?.click()}
                   >

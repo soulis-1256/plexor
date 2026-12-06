@@ -5,8 +5,8 @@ export type ScenarioId = '01_update' | '02_security' | '03_hang' | '04_selftest'
 export interface ScenarioSpec {
   id: ScenarioId;
   num: string;
+  tabLabel: string;
   title: string;
-  shortDesc: string;
   whatItTests: string;
   whatToWatch: string;
   nextId: ScenarioId | null;
@@ -16,56 +16,56 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
   {
     id: '01_update',
     num: '01',
+    tabLabel: 'Update',
     title: 'Safe OS Update',
-    shortDesc: 'Write to standby slot, boot & verify',
     whatItTests:
-      'Streams a signed QNX 8.0 release strictly into the inactive standby slot, reboots into it under a hardware watchdog timer, runs health checks, and commits the switch.',
+      'Streams a signed QNX 8.0 release strictly into the inactive Standby slot, reboots into it under the hardware watchdog, verifies system health, and commits the swap.',
     whatToWatch:
-      'The active OS stays untouched while the standby slot fills up, then the two slots swap roles cleanly.',
+      'Watch the Active slot remain untouched while Standby fills up, then both slots swap roles cleanly.',
     nextId: '02_security',
   },
   {
     id: '02_security',
     num: '02',
+    tabLabel: 'Security',
     title: 'Tamper & Downgrade Gate',
-    shortDesc: 'Reject forged signatures & old releases',
     whatItTests:
-      'Sends a tampered update with a forged Ed25519 signature and an older v1.0.0 release. QGuard checks both from the header before writing a single byte to disk.',
+      'Sends a tampered update with a forged Ed25519 signature and an older v1.0.0 release. QGuard verifies both from the 256-byte header before touching disk.',
     whatToWatch:
-      'Both attacks are rejected immediately while neither OS slot is modified.',
+      'Both attacks are rejected immediately while neither OS slot receives a single write.',
     nextId: '03_hang',
   },
   {
     id: '03_hang',
     num: '03',
+    tabLabel: 'Hang',
     title: 'Frozen Kernel Rollback',
-    shortDesc: 'Hardware watchdog recovers a hung boot',
     whatItTests:
-      'Installs a validly signed kernel that freezes during early boot. Because the UEFI bootloader armed the hardware watchdog before starting QNX, the timer resets the machine automatically.',
+      'Deploys a validly signed kernel that freezes during early boot. Because UEFI armed the hardware watchdog before starting QNX, the timer resets the machine automatically.',
     whatToWatch:
-      'Watch the watchdog timer count to zero, trigger a hardware reset, and automatically return to the confirmed OS.',
+      'Watch the Hardware Watchdog sweep to zero, force a real reset, and return cleanly to the confirmed slot.',
     nextId: '04_selftest',
   },
   {
     id: '04_selftest',
     num: '04',
+    tabLabel: 'Self-Test',
     title: 'Failed Self-Test Rollback',
-    shortDesc: 'App health check vetoes a bad release',
     whatItTests:
-      'Installs a full bootable OS whose post-boot application self-test fails. The one-shot verifier refuses to commit and leaves the watchdog armed to force a clean rollback.',
+      'Deploys a full bootable OS whose post-boot app self-test fails. The one-shot verifier vetoes commit and leaves the watchdog armed to force automatic rollback.',
     whatToWatch:
-      'QNX boots all the way up, fails Step 4 (Health Check), and rolls back to the last working slot.',
+      'QNX boots up, fails its Health Check, and rolls straight back to the last working slot.',
     nextId: '05_powercut',
   },
   {
     id: '05_powercut',
     num: '05',
+    tabLabel: 'Power Cut',
     title: 'Mid-Update Power Cut',
-    shortDesc: 'Pull the plug halfway through flashing',
     whatItTests:
-      'Starts streaming a new OS into the standby slot and kills VM power abruptly 6 MiB in. Powering back on proves the running OS and dual-copy boot metadata survived intact.',
+      'Starts streaming a new OS into the Standby slot and cuts VM power abruptly 6 MiB in. Cold-booting proves the active OS and dual-copy boot metadata survived intact.',
     whatToWatch:
-      'The partial write stays isolated inside the standby slot; Cold Boot brings QNX straight back on the active slot.',
+      'The partial write stays isolated inside Standby; Cold Boot brings QNX straight back on the active slot.',
     nextId: null,
   },
 ];

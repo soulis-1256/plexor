@@ -1,17 +1,5 @@
 import { createEffect, createSignal, onCleanup } from 'solid-js';
-import {
-  ArrowLeft,
-  ArrowRight,
-  ArrowLeftRight,
-  Check,
-  Clock,
-  HardDrive,
-  Lock,
-  PowerOff,
-  RotateCcw,
-  ShieldCheck,
-  X,
-} from 'lucide-solid';
+import { ArrowLeft, ArrowLeftRight, ArrowRight, Check, Lock, ShieldCheck, X } from 'lucide-solid';
 import { formatBytes } from '../api';
 import { epochToVersion, getActiveSlot } from '../scenarios';
 import type { ConsoleSnapshot, SlotName } from '../types';
@@ -20,11 +8,11 @@ interface SystemDiagramProps {
   state: ConsoleSnapshot;
 }
 
-const LIFECYCLE_STAGES = [
-  { id: 'uefi', num: '1', title: 'UEFI Switcher', desc: 'Selects healthy slot' },
-  { id: 'wdt', num: '2', title: 'Hardware Watchdog', desc: 'Guards trial boots' },
-  { id: 'kernel', num: '3', title: 'QNX 8.0 Boot', desc: 'Starts OS & network' },
-  { id: 'verify', num: '4', title: 'Health Check', desc: 'Verifies & commits' },
+const BOOT_MILESTONES = [
+  { id: 'uefi', label: 'UEFI' },
+  { id: 'wdt', label: 'Watchdog' },
+  { id: 'kernel', label: 'QNX Boot' },
+  { id: 'verify', label: 'Health Check' },
 ] as const;
 
 export function SystemDiagram(props: SystemDiagramProps) {
@@ -50,6 +38,17 @@ export function SystemDiagram(props: SystemDiagramProps) {
 
   const activeSlot = (): SlotName => getActiveSlot(props.state);
 
+  const uefiPointerSlot = (): SlotName => {
+    if (bp().booting_slot && (vmState() === 'booting' || bp().stage === 'hang_or_fail')) {
+      return bp().booting_slot!;
+    }
+    if (vmState() === 'booting' && meta()?.state === 'TRIAL') {
+      const pend = meta()?.pending_slot;
+      if (pend === 'A' || pend === 'B') return pend;
+    }
+    return activeSlot();
+  };
+
   const flashingSlot = (): SlotName | null => {
     if (transfer().active && transfer().target_slot) return transfer().target_slot as SlotName;
     if (targetOta()?.in_progress && props.state.target?.running_slot) {
@@ -58,230 +57,20 @@ export function SystemDiagram(props: SystemDiagramProps) {
     return null;
   };
 
-  const flashPct = (): number => {
-    const ota = targetOta();
-    const tr = transfer();
-    const done = ota?.in_progress && ota.bytes_written > 0 ? ota.bytes_written : tr.bytes_written || tr.bytes_sent;
-    const total = ota?.in_progress && ota.total_bytes > 0 ? ota.total_bytes : tr.total_bytes;
-    if (total <= 0) return 0;
-    return Math.max(0, Math.min(100, (done / total) * 100));
-  };
-
-  const flashLabel = (): string => {
-    const ota = targetOta();
-    const tr = transfer();
-    const done = ota?.in_progress && ota.bytes_written > 0 ? ota.bytes_written : tr.bytes_written || tr.bytes_sent;
-    const total = ota?.in_progress && ota.total_bytes > 0 ? ota.total_bytes : tr.total_bytes;
-    if (total <= 0) return 'Preparing transfer...';
-    return `${formatBytes(done)} / ${formatBytes(total)}`;
-  };
-
   const wdtCountdown = () => {
     const p = bp();
     if (!p.wdt_armed || !p.wdt_armed_at_ms || p.wdt_window_sec <= 0) return null;
     const elapsed = Math.max(0, (nowMs() - p.wdt_armed_at_ms) / 1000);
     const rem = Math.max(0, p.wdt_window_sec - elapsed);
-    return { rem, windowSec: p.wdt_window_sec, critical: rem <= 2.5 };
+    const pct = Math.max(0, Math.min(100, (rem / p.wdt_window_sec) * 100));
+    return { rem, windowSec: p.wdt_window_sec, pct, critical: rem <= 2.5 };
   };
 
-  const watchdogSummary = () => {
-    if (vmState() === 'power_cut' || vmState() === 'off') {
-      return { tone: 'wdt-off', value: 'Powered Off', icon: 'off' as const };
-    }
-    const cd = wdtCountdown();
-    if (cd) {
-      return {
-        tone: cd.critical ? 'wdt-danger' : 'wdt-armed',
-        value: `Armed · ${cd.rem.toFixed(1)}s left`,
-        icon: 'armed' as const,
-      };
-    }
-    if (bp().stage === 'rollback' || bp().wdt_reset_seen) {
-      return { tone: 'wdt-danger', value: 'Reset Triggered', icon: 'rollback' as const };
-    }
-    return { tone: 'wdt-ready', value: 'Ready (Disarmed)', icon: 'ready' as const };
-  };
-
-  const describeSlot = (slot: SlotName) => {
-    const isFlashing = flashingSlot() === slot;
-    const isStained = stain().slot === slot;
-    const isBootingTrial =
-      vmState() === 'booting' && bp().booting_slot === slot && bp().boot_mode === 'TRIAL';
-    const isFailedTrial =
-      bp().stage === 'hang_or_fail' && bp().booting_slot === slot;
-    const isConfirmedActive = activeSlot() === slot;
-    const isTrialBootingOther =
-      (vmState() === 'booting' || bp().stage === 'hang_or_fail') &&
-      bp().booting_slot !== null &&
-      bp().booting_slot !== slot;
-
-    const slotEpoch =
-      slot === 'A' ? (meta()?.slot_a_epoch ?? 1) : (meta()?.slot_b_epoch ?? 0);
-    const knownVersion =
-      props.state.target?.running_slot === slot
-        ? `QNX 8.0 · v${props.state.target.version}`
-        : slotEpoch > 0
-          ? `QNX 8.0 · ${epochToVersion(slotEpoch)}`
-          : 'Empty Standby';
-
-    const tr = transfer();
-    const ota = targetOta();
-    const bytesDone = ota?.in_progress && ota.bytes_written > 0 ? ota.bytes_written : tr.bytes_written || tr.bytes_sent;
-    const ifsTotal = ota?.in_progress && tr.ifs_size > 0 ? tr.ifs_size : tr.ifs_size;
-    const rootTotal = tr.root_size;
-    const ifsPct = ifsTotal > 0 ? Math.max(0, Math.min(100, (bytesDone / ifsTotal) * 100)) : 0;
-    const rootPct =
-      rootTotal > 0 && bytesDone > ifsTotal
-        ? Math.max(0, Math.min(100, ((bytesDone - ifsTotal) / rootTotal) * 100))
-        : 0;
-
-    if (isFlashing) {
-      return {
-        cardTone: 'slot-updating',
-        badge: 'WRITING UPDATE',
-        badgeTone: 'pill-accent',
-        title: transfer().label ? `Receiving ${transfer().label}` : 'Receiving Update',
-        role: 'Streaming verified OS image here while the active OS keeps running.',
-        layers: [
-          { name: 'Boot Kernel', status: ifsPct >= 100 ? 'Written' : `${Math.round(ifsPct)}%`, tone: 'accent' as const },
-          { name: 'OS System (/system)', status: rootPct > 0 ? `${Math.round(rootPct)}%` : 'Queued', tone: rootPct > 0 ? ('accent' as const) : ('idle' as const) },
-        ],
-        trackKind: 'progress' as const,
-        trackPct: flashPct(),
-        trackText: flashLabel(),
-      };
-    }
-
-    if (isFailedTrial) {
-      const checks = bp().checks;
-      const failedCheck = checks.find((c) => c.status === 'fail');
-      return {
-        cardTone: 'slot-danger',
-        badge: 'BOOT FAILED',
-        badgeTone: 'pill-danger',
-        title: 'Trial OS Rejected',
-        role: failedCheck
-          ? 'Post-boot app self-test failed. Verifier refused commit; rolling back.'
-          : 'New kernel stopped responding. Hardware watchdog will reset and roll back.',
-        layers: [
-          { name: 'Boot Kernel', status: failedCheck ? 'Booted' : 'Frozen', tone: failedCheck ? ('warn' as const) : ('danger' as const) },
-          { name: 'OS System (/system)', status: failedCheck ? 'Self-test failed' : 'Unreached', tone: 'danger' as const },
-        ],
-        trackKind: 'danger' as const,
-        trackPct: 100,
-        trackText: failedCheck
-          ? 'Health check failed — watchdog rollback armed'
-          : 'Frozen boot — awaiting watchdog reset',
-      };
-    }
-
-    if (isBootingTrial) {
-      const checks = bp().checks;
-      const passed = checks.filter((c) => c.status === 'pass').length;
-      return {
-        cardTone: 'slot-trial',
-        badge: 'TESTING NEW OS',
-        badgeTone: 'pill-warn',
-        title: 'Trial Boot in Progress',
-        role: 'Booting updated OS under hardware watchdog. Must pass health checks to stay active.',
-        layers: [
-          { name: 'Boot Kernel', status: 'Starting', tone: 'warn' as const },
-          { name: 'OS System (/system)', status: checks.length > 0 ? `${passed}/${checks.length} checks` : 'Verifying', tone: 'warn' as const },
-        ],
-        trackKind: 'trial' as const,
-        trackPct: bp().stage === 'verify' ? 75 : bp().stage === 'kernel' ? 50 : 25,
-        trackText:
-          checks.length > 0
-            ? `Verifying system health (${passed}/${checks.length} checks passed)...`
-            : 'Booting trial slot under watchdog timer...',
-      };
-    }
-
-    if (isStained) {
-      const stainPct =
-        stain().total_bytes > 0
-          ? Math.max(8, Math.min(95, (stain().bytes_written / stain().total_bytes) * 100))
-          : 22;
-      return {
-        cardTone: 'slot-danger',
-        badge: 'INCOMPLETE WRITE',
-        badgeTone: 'pill-danger',
-        title: 'Interrupted Update',
-        role: 'Power died mid-flash. This partial write stays completely isolated from the active OS.',
-        layers: [
-          { name: 'Boot Kernel', status: 'Partial write', tone: 'danger' as const },
-          { name: 'OS System (/system)', status: 'Incomplete', tone: 'danger' as const },
-        ],
-        trackKind: 'stain' as const,
-        trackPct: stainPct,
-        trackText: `Cut at ${formatBytes(stain().bytes_written)} — ignored on reboot`,
-      };
-    }
-
-    if (isConfirmedActive) {
-      const powerCutNote = vmState() === 'power_cut';
-      return {
-        cardTone: 'slot-active',
-        badge: powerCutNote ? 'ACTIVE · INTACT' : isTrialBootingOther ? 'SAFE FALLBACK' : 'ACTIVE OS',
-        badgeTone: 'pill-ok',
-        title: knownVersion,
-        role: powerCutNote
-          ? 'Untouched by the mid-flash power cut. Safe to cold-boot immediately.'
-          : isTrialBootingOther
-            ? 'Last confirmed OS kept untouched on disk in case the trial slot fails.'
-            : 'Currently running QNX 8.0. Updates never write to this slot.',
-        layers: [
-          { name: 'Boot Kernel', status: 'Verified', tone: 'ok' as const },
-          { name: 'OS System (/system)', status: 'Verified', tone: 'ok' as const },
-        ],
-        trackKind: 'ok' as const,
-        trackPct: 100,
-        trackText: powerCutNote
-          ? 'Confirmed OS preserved on disk'
-          : isTrialBootingOther
-            ? 'Ready for instant hardware rollback'
-            : 'Confirmed & protected from writes',
-      };
-    }
-
-    return {
-      cardTone: 'slot-standby',
-      badge: 'STANDBY',
-      badgeTone: 'pill-neutral',
-      title: knownVersion,
-      role:
-        slotEpoch > 0
-          ? 'Previous confirmed OS kept as instant rollback fallback and next update target.'
-          : 'Inactive backup slot. Receives OS updates safely without touching the running system.',
-      layers: [
-        { name: 'Boot Kernel', status: slotEpoch > 0 ? 'Standby copy' : 'Empty', tone: 'idle' as const },
-        { name: 'OS System (/system)', status: slotEpoch > 0 ? 'Standby copy' : 'Empty', tone: 'idle' as const },
-      ],
-      trackKind: 'idle' as const,
-      trackPct: 0,
-      trackText: 'Safe target for next OS update',
-    };
-  };
-
-  const bridgeState = () => {
-    const f = flashingSlot();
-    if (f === 'B') return { dir: 'right' as const, tone: 'bridge-accent', title: 'Writing update to Slot B' };
-    if (f === 'A') return { dir: 'left' as const, tone: 'bridge-accent', title: 'Writing update to Slot A' };
-    if (bp().stage === 'rollback') {
-      return {
-        dir: activeSlot() === 'A' ? ('left' as const) : ('right' as const),
-        tone: 'bridge-danger',
-        title: `Rolling back to Slot ${activeSlot()}`,
-      };
-    }
-    return { dir: 'both' as const, tone: 'bridge-idle', title: 'Symmetric A/B slot pair' };
-  };
-
-  const stageState = (id: (typeof LIFECYCLE_STAGES)[number]['id']) => {
+  const milestoneState = (id: (typeof BOOT_MILESTONES)[number]['id']) => {
     const st = bp().stage;
     const running = vmState() === 'running' && props.state.vm.agent_reachable;
-    if (vmState() === 'power_cut' || vmState() === 'off') return 'lc-idle';
-    if (running && st !== 'hang_or_fail') return 'lc-done';
+    if (vmState() === 'power_cut' || vmState() === 'off') return 'ms-idle';
+    if (running && st !== 'hang_or_fail') return 'ms-done';
 
     const order: Record<string, number> = {
       idle: -1,
@@ -299,141 +88,371 @@ export function SystemDiagram(props: SystemDiagramProps) {
     const idx = idxMap[id];
     const cur = order[st] ?? -1;
 
-    if (st === 'rollback' && idx === 0) return 'lc-fault';
-    if (st === 'hang_or_fail' && (idx === 1 || idx === 3)) return idx === 3 ? 'lc-fault' : 'lc-warn';
-    if (idx < cur) return 'lc-done';
-    if (idx === cur) return 'lc-active';
-    return 'lc-idle';
+    if (st === 'rollback' && idx === 0) return 'ms-fault';
+    if (st === 'hang_or_fail') {
+      const failedAtCheck = bp().checks.length > 0;
+      if (idx === 0) return 'ms-done';
+      if (idx === 1) return 'ms-active';
+      if (failedAtCheck) {
+        if (idx === 2) return 'ms-done';
+        if (idx === 3) return 'ms-fault';
+      } else {
+        if (idx === 2) return 'ms-fault';
+        return 'ms-idle';
+      }
+    }
+    if (idx < cur) return 'ms-done';
+    if (idx === cur) return 'ms-active';
+    return 'ms-idle';
   };
 
-  const renderSlotCard = (slot: SlotName) => {
-    const info = () => describeSlot(slot);
+  const describeBay = (slot: SlotName) => {
+    const isFlashing = flashingSlot() === slot;
+    const isStained = stain().slot === slot;
+    const trialTargetSlot = (): SlotName | null => {
+      if (bp().booting_slot && (bp().boot_mode === 'TRIAL' || bp().stage === 'hang_or_fail')) {
+        return bp().booting_slot;
+      }
+      if (vmState() === 'booting' && meta()?.state === 'TRIAL') {
+        const pend = meta()?.pending_slot;
+        if (pend === 'A' || pend === 'B') return pend;
+      }
+      return null;
+    };
+
+    const isBootingTrial = vmState() === 'booting' && trialTargetSlot() === slot;
+    const isFailedTrial = bp().stage === 'hang_or_fail' && bp().booting_slot === slot;
+    const isConfirmedActive = activeSlot() === slot;
+    const isTrialBootingOther =
+      (vmState() === 'booting' || bp().stage === 'hang_or_fail') &&
+      trialTargetSlot() !== null &&
+      trialTargetSlot() !== slot;
+
+    const minEpoch = meta()?.min_epoch ?? 1;
+    const slotEpoch = slot === 'A' ? (meta()?.slot_a_epoch ?? 1) : (meta()?.slot_b_epoch ?? 0);
+    const isUncommittedTrialRemnant = !isConfirmedActive && slotEpoch > minEpoch;
+    const knownVersion =
+      props.state.target?.running_slot === slot
+        ? `v${props.state.target.version}`
+        : isUncommittedTrialRemnant
+          ? 'Rolled Back'
+          : slotEpoch > 0
+            ? epochToVersion(slotEpoch)
+            : 'Empty';
+
+    const tr = transfer();
+    const ota = targetOta();
+    const bytesDone =
+      ota?.in_progress && ota.bytes_written > 0 ? ota.bytes_written : tr.bytes_written || tr.bytes_sent;
+    const totalBytes = ota?.in_progress && ota.total_bytes > 0 ? ota.total_bytes : tr.total_bytes;
+    const ifsTotal = tr.ifs_size;
+    const rootTotal = tr.root_size;
+    const overallPct = totalBytes > 0 ? Math.max(0, Math.min(100, (bytesDone / totalBytes) * 100)) : 0;
+    const ifsPct = ifsTotal > 0 ? Math.max(0, Math.min(100, (bytesDone / ifsTotal) * 100)) : overallPct;
+    const rootPct =
+      rootTotal > 0 && bytesDone > ifsTotal
+        ? Math.max(0, Math.min(100, ((bytesDone - ifsTotal) / rootTotal) * 100))
+        : 0;
+
+    if (isFlashing) {
+      return {
+        tone: 'flashing',
+        flag: 'WRITING UPDATE',
+        version: tr.bundle_id ? tr.bundle_id.replace('v2-', 'v2 ') : 'Updating',
+        caption: 'Receiving verified QNX 8.0 image while the active OS keeps running uninterrupted.',
+        kernelPct: ifsPct,
+        kernelVal: ifsPct >= 100 ? 'Written' : `${Math.round(ifsPct)}%`,
+        rootPct,
+        rootVal: rootPct > 0 ? `${Math.round(rootPct)}%` : 'Queued',
+        showMilestones: false,
+        ledgerNote: 'Streaming Ed25519-verified payload to inactive partitions',
+        footLeft:
+          totalBytes > 0
+            ? `${formatBytes(bytesDone)} / ${formatBytes(totalBytes)} streamed (${Math.round(overallPct)}%)`
+            : 'Preparing transfer...',
+        pointerActive: false,
+        pointerLabel: '○ UPDATE TARGET',
+      };
+    }
+
+    if (isFailedTrial) {
+      const failedCheck = bp().checks.find((c) => c.status === 'fail');
+      return {
+        tone: 'cut',
+        flag: 'BOOT FAILED',
+        version: 'Trial Rejected',
+        caption: failedCheck
+          ? 'Post-boot app self-test failed. Verifier vetoed commit; watchdog will roll back.'
+          : 'New kernel stopped responding. Hardware watchdog timer will force a reset.',
+        kernelPct: failedCheck ? 100 : 42,
+        kernelVal: failedCheck ? 'Booted' : 'Frozen',
+        rootPct: failedCheck ? 100 : 0,
+        rootVal: failedCheck ? 'Failed check' : 'Unreached',
+        showMilestones: true,
+        ledgerNote: '',
+        footLeft: failedCheck
+          ? 'Health check vetoed commit — awaiting hardware rollback'
+          : 'Kernel frozen — awaiting hardware watchdog reset',
+        pointerActive: true,
+        pointerLabel: '● TRIAL FAULT',
+      };
+    }
+
+    if (isBootingTrial) {
+      const checks = bp().checks;
+      const passed = checks.filter((c) => c.status === 'pass').length;
+      const cd = wdtCountdown();
+      return {
+        tone: 'trial',
+        flag: 'TESTING NEW OS',
+        version: 'Trial Boot',
+        caption: 'Booting updated OS under hardware watchdog protection. Must pass health checks to stay active.',
+        kernelPct: 100,
+        kernelVal: 'Booting',
+        rootPct: bp().stage === 'verify' ? 75 : bp().stage === 'kernel' ? 40 : 15,
+        rootVal: checks.length > 0 ? `${passed}/${checks.length} checks` : 'Starting',
+        showMilestones: true,
+        ledgerNote: '',
+        footLeft: cd
+          ? `Hardware watchdog armed — ${cd.rem.toFixed(1)}s until auto-reset`
+          : 'Booting trial slot under watchdog timer...',
+        pointerActive: true,
+        pointerLabel: '● UEFI TRIAL POINTER',
+      };
+    }
+
+    if (isStained) {
+      const stainPct =
+        stain().total_bytes > 0
+          ? Math.max(10, Math.min(92, (stain().bytes_written / stain().total_bytes) * 100))
+          : 22;
+      const ifsCut =
+        stain().ifs_size > 0
+          ? Math.min(100, (stain().bytes_written / stain().ifs_size) * 100)
+          : stainPct;
+      const rootCut =
+        stain().root_size > 0 && stain().bytes_written > stain().ifs_size
+          ? Math.min(100, ((stain().bytes_written - stain().ifs_size) / stain().root_size) * 100)
+          : 0;
+      return {
+        tone: 'cut',
+        flag: 'INCOMPLETE WRITE',
+        version: 'Interrupted',
+        caption: 'Power died mid-flash. Partial corrupted blocks stay strictly isolated from the active OS.',
+        kernelPct: ifsCut,
+        kernelVal: 'Partial write',
+        rootPct: rootCut,
+        rootVal: rootCut > 0 ? 'Incomplete' : 'Unwritten',
+        showMilestones: false,
+        ledgerNote: 'Isolated from boot — ping-pong metadata never flipped',
+        footLeft: `Power cut at ${formatBytes(stain().bytes_written)} — ignored on cold boot`,
+        pointerActive: false,
+        pointerLabel: '✕ ISOLATED CORRUPTION',
+      };
+    }
+
+    if (isConfirmedActive) {
+      const powerCutNote = vmState() === 'power_cut';
+      return {
+        tone: 'active',
+        flag: powerCutNote ? 'ACTIVE · INTACT' : isTrialBootingOther ? 'SAFE FALLBACK' : 'ACTIVE · LOCKED',
+        version: knownVersion,
+        caption: powerCutNote
+          ? 'Untouched by the sudden power cut. Ping-pong metadata still points here for cold boot.'
+          : isTrialBootingOther
+            ? 'Last confirmed OS kept untouched on disk in case the trial slot fails.'
+            : 'Currently running QNX 8.0. Updates never write to this slot.',
+        kernelPct: 100,
+        kernelVal: 'Verified',
+        rootPct: 100,
+        rootVal: 'Verified',
+        showMilestones: !powerCutNote && !isTrialBootingOther,
+        ledgerNote: powerCutNote
+          ? 'Confirmed OS intact — safe to cold-boot immediately'
+          : 'Protected fallback copy — ready for instant rollback',
+        footLeft: powerCutNote
+          ? 'Confirmed OS preserved on disk'
+          : isTrialBootingOther
+            ? 'Ready for automatic hardware rollback'
+            : 'Protected — zero writes allowed here',
+        pointerActive: uefiPointerSlot() === slot,
+        pointerLabel: powerCutNote ? '● UEFI BOOT TARGET' : isTrialBootingOther ? '○ FALLBACK COPY' : '● UEFI ACTIVE POINTER',
+      };
+    }
+
+    return {
+      tone: 'standby',
+      flag: isUncommittedTrialRemnant ? 'ROLLED BACK' : 'STANDBY',
+      version: knownVersion,
+      caption: isUncommittedTrialRemnant
+        ? 'Rejected trial image sits inactive here. Ignored by UEFI until overwritten by the next update.'
+        : slotEpoch > 0
+          ? 'Previous confirmed OS kept as rollback fallback and safe target for the next update.'
+          : 'Inactive backup slot. Safe target for streaming the next QNX 8.0 release.',
+      kernelPct: slotEpoch > 0 ? 18 : 0,
+      kernelVal: isUncommittedTrialRemnant ? 'Rejected' : slotEpoch > 0 ? 'Standby' : 'Empty',
+      rootPct: slotEpoch > 0 ? 18 : 0,
+      rootVal: isUncommittedTrialRemnant ? 'Rejected' : slotEpoch > 0 ? 'Standby' : 'Empty',
+      showMilestones: false,
+      ledgerNote: isUncommittedTrialRemnant
+        ? 'Failed trial isolated — ready to be overwritten by next update'
+        : 'Inactive partition pair — writes here never affect the running OS',
+      footLeft: 'Safe target for next OS update',
+      pointerActive: false,
+      pointerLabel: isUncommittedTrialRemnant ? '○ REJECTED TRIAL' : '○ STANDBY',
+    };
+  };
+
+  const seamState = () => {
+    const f = flashingSlot();
+    if (f === 'B') return { dir: 'right' as const, cls: 'seam-hot', title: 'Streaming update A → B' };
+    if (f === 'A') return { dir: 'left' as const, cls: 'seam-hot', title: 'Streaming update B → A' };
+    if (bp().stage === 'rollback') {
+      return {
+        dir: activeSlot() === 'A' ? ('left' as const) : ('right' as const),
+        cls: 'seam-danger',
+        title: `Auto-rollback to Slot ${activeSlot()}`,
+      };
+    }
+    if (vmState() === 'power_cut') return { dir: 'cut' as const, cls: 'seam-danger', title: 'Power cut isolated' };
+    if (bp().boot_mode === 'TRIAL' && vmState() === 'booting') {
+      return {
+        dir: bp().booting_slot === 'B' ? ('right' as const) : ('left' as const),
+        cls: 'seam-trial',
+        title: `Trial boot on Slot ${bp().booting_slot}`,
+      };
+    }
+    return { dir: 'both' as const, cls: 'seam-idle', title: 'Symmetric A / B OS slots' };
+  };
+
+  const watchdogBar = () => {
+    if (vmState() === 'power_cut' || vmState() === 'off') {
+      return { tone: 'off', text: 'Powered Off', pct: 0 };
+    }
+    const cd = wdtCountdown();
+    if (cd) {
+      return {
+        tone: cd.critical ? 'danger' : 'warn',
+        text: `Armed · ${cd.rem.toFixed(1)}s left`,
+        pct: cd.pct,
+      };
+    }
+    if (bp().stage === 'rollback' || (vmState() === 'booting' && bp().wdt_reset_seen)) {
+      return { tone: 'danger', text: 'Reset Triggered', pct: 100 };
+    }
+    return { tone: 'ok', text: 'Ready (Disarmed)', pct: 0 };
+  };
+
+  const renderBay = (slot: SlotName) => {
+    const info = () => describeBay(slot);
     return (
-      <div class={`slot-card ${info().cardTone}`}>
-        <div class="slot-card-top">
-          <span class="slot-name">Slot {slot}</span>
-          <span class={`slot-pill ${info().badgeTone}`}>{info().badge}</span>
-        </div>
+      <div class={`slot-bay bay-${info().tone}`}>
+        <div class="bay-scan-line" />
 
-        <div class="slot-version-block">
-          <div class="slot-version">{info().title}</div>
-        </div>
-
-        <p class="slot-role">{info().role}</p>
-
-        <div class="slot-layers">
-          {info().layers.map((layer) => (
-            <div class={`slot-layer layer-${layer.tone}`}>
-              <span class="layer-name">{layer.name}</span>
-              <span class="layer-status">{layer.status}</span>
+        <div class="bay-head">
+          <div class="bay-identity">
+            <span class="bay-letter">{slot}</span>
+            <div class="bay-meta">
+              <div class="bay-ver-row">
+                <span class="bay-ver">{info().version}</span>
+                <span class="bay-os-tag">QNX 8.0</span>
+              </div>
+              <p class="bay-caption">{info().caption}</p>
             </div>
-          ))}
+          </div>
+          <span class={`bay-flag flag-${info().tone}`}>{info().flag}</span>
         </div>
 
-        {/* Permanently reserved 54px bottom track — zero height change across every state */}
-        <div class={`slot-track track-${info().trackKind}`}>
-          <div class="slot-track-meta">
-            <span class="slot-track-text">{info().trackText}</span>
-            {info().trackKind === 'progress' && (
-              <span class="slot-track-pct">{Math.round(info().trackPct)}%</span>
+        <div class="bay-ledger">
+          <div class="ledger-row">
+            <span class="ledger-key">Boot Kernel</span>
+            <div class="ledger-track">
+              <div
+                class={`ledger-fill fill-${info().tone}`}
+                style={{ width: `${info().kernelPct}%` }}
+              />
+            </div>
+            <span class="ledger-val">{info().kernelVal}</span>
+          </div>
+
+          <div class="ledger-row">
+            <span class="ledger-key">OS /system</span>
+            <div class="ledger-track">
+              <div
+                class={`ledger-fill fill-${info().tone}`}
+                style={{ width: `${info().rootPct}%` }}
+              />
+            </div>
+            <span class="ledger-val">{info().rootVal}</span>
+          </div>
+
+          <div class="ledger-row ledger-row-gate">
+            <span class="ledger-key">Boot Gate</span>
+            {info().showMilestones ? (
+              <div class="gate-steps">
+                {BOOT_MILESTONES.map((m) => {
+                  const st = () => milestoneState(m.id);
+                  return (
+                    <span class={`gate-step ${st()}`}>
+                      <span class="gate-mark">
+                        {st() === 'ms-done' ? (
+                          <Check size={10} />
+                        ) : st() === 'ms-fault' ? (
+                          <X size={10} />
+                        ) : (
+                          '·'
+                        )}
+                      </span>
+                      <span>{m.label}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            ) : (
+              <span class="ledger-note">{info().ledgerNote}</span>
             )}
           </div>
-          <div class="slot-bar-bg">
-            <div
-              class={`slot-bar-fill fill-${info().trackKind}`}
-              style={{ width: `${info().trackPct}%` }}
-            />
-          </div>
+        </div>
+
+        <div class="bay-foot">
+          <span class="bay-foot-left">{info().footLeft}</span>
+          <span class={`bay-pointer ${info().pointerActive ? 'is-live' : ''}`}>
+            {info().pointerLabel}
+          </span>
         </div>
       </div>
     );
   };
 
   return (
-    <section class="diagram-column">
-      <div class="diagram-intro-row">
-        <div class="diagram-intro-copy">
-          <h1 class="diagram-heading">How Dual-Slot (A/B) Storage Protects QNX</h1>
-          <p class="diagram-explainer">
-            The device holds two full OS slots. Updates only write to the inactive <strong>Standby</strong> slot—so a crash, bad build, or power cut can never harm the running OS.
-          </p>
-        </div>
+    <section class="editorial-stage" aria-label="Dual-slot A/B storage architecture">
+      <div class="split-bays">
+        {renderBay('A')}
+        {renderBay('B')}
 
-        <div class={`wdt-card ${watchdogSummary().tone}`}>
-          <div class="wdt-icon-box">
-            {watchdogSummary().icon === 'armed' && <Clock size={18} />}
-            {watchdogSummary().icon === 'rollback' && <RotateCcw size={18} />}
-            {watchdogSummary().icon === 'off' && <PowerOff size={18} />}
-            {watchdogSummary().icon === 'ready' && <ShieldCheck size={18} />}
-          </div>
-          <div class="wdt-copy">
-            <span class="wdt-label">Hardware Watchdog</span>
-            <span class="wdt-value">{watchdogSummary().value}</span>
-          </div>
+        <div class={`seam-indicator ${seamState().cls}`} title={seamState().title}>
+          {seamState().dir === 'right' && <ArrowRight size={18} class="seam-arrow-r" />}
+          {seamState().dir === 'left' && <ArrowLeft size={18} class="seam-arrow-l" />}
+          {seamState().dir === 'cut' && <X size={18} />}
+          {seamState().dir === 'both' && <ArrowLeftRight size={16} />}
         </div>
       </div>
 
-      <div class="ab-stage-card">
-        <div class="ab-slots-grid">
-          {renderSlotCard('A')}
-
-          <div class={`slot-bridge ${bridgeState().tone}`} title={bridgeState().title}>
-            {bridgeState().dir === 'right' && <ArrowRight size={18} />}
-            {bridgeState().dir === 'left' && <ArrowLeft size={18} />}
-            {bridgeState().dir === 'both' && <ArrowLeftRight size={16} />}
-          </div>
-
-          {renderSlotCard('B')}
+      <div class="foundation-strip">
+        <div class="found-cell">
+          <Lock size={13} class="found-icon" />
+          <span class="found-key">UEFI Bootloader</span>
+          <span class="found-val">Read-only · 0 writes during updates</span>
         </div>
-
-        <div class="ab-foundation-row">
-          <div class="foundation-pill">
-            <Lock size={15} class="foundation-icon" />
-            <div class="foundation-copy">
-              <span class="foundation-title">Read-Only Bootloader (UEFI)</span>
-              <span class="foundation-desc">Never modified during updates; picks the healthy slot &amp; arms the watchdog.</span>
-            </div>
-          </div>
-          <div class="foundation-pill">
-            <HardDrive size={15} class="foundation-icon" />
-            <div class="foundation-copy">
-              <span class="foundation-title">Shared User Data (/data)</span>
-              <span class="foundation-desc">Separate from both OS slots so application data survives updates &amp; rollbacks.</span>
-            </div>
-          </div>
+        <div class="found-cell">
+          <span class="found-key">Shared /data</span>
+          <span class="found-val">Preserved intact across updates &amp; rollbacks</span>
         </div>
-      </div>
-
-      <div class="lifecycle-card" aria-label="Hardware boot lifecycle">
-        <div class="lifecycle-grid">
-          {LIFECYCLE_STAGES.map((stage) => {
-            const cls = () => stageState(stage.id);
-            return (
-              <div class={`lifecycle-step ${cls()}`}>
-                <div class="lc-head">
-                  <span class="lc-num">
-                    {cls() === 'lc-done' ? (
-                      <Check size={12} />
-                    ) : cls() === 'lc-fault' ? (
-                      <X size={12} />
-                    ) : (
-                      stage.num
-                    )}
-                  </span>
-                  <span class="lc-title">{stage.title}</span>
-                </div>
-                <div class="lc-desc">
-                  {stage.id === 'uefi' && bp().stage === 'rollback'
-                    ? `Rolling back to Slot ${activeSlot()}`
-                    : stage.id === 'wdt' && wdtCountdown()
-                      ? `${(wdtCountdown()?.rem ?? 0).toFixed(1)}s until auto-reset`
-                      : stage.id === 'verify' && bp().stage === 'hang_or_fail'
-                        ? 'Self-test failed — vetoed'
-                        : stage.desc}
-                </div>
-              </div>
-            );
-          })}
+        <div class={`found-cell found-wdt wdt-${watchdogBar().tone}`}>
+          <ShieldCheck size={13} class="found-icon" />
+          <span class="found-key">Hardware Watchdog</span>
+          <span class="found-val mono">{watchdogBar().text}</span>
+          <div class="wdt-sweep-bar" style={{ width: `${watchdogBar().pct}%` }} />
         </div>
       </div>
     </section>
