@@ -29,8 +29,9 @@ Neither `~/qnx800` nor `~/.qnx` is ever copied into the Docker image — both ar
 Every `make` target automatically builds the container image on first run and executes inside Docker:
 
 ```bash
-make smoke      # Build all artifacts and run the live QEMU verification suite
-make console    # Launch the SolidJS Mission Control Web Console on http://localhost:3000
+make smoke       # Build all artifacts and run the live QEMU verification suite
+make console     # Launch the production SolidJS Mission Control Console on http://localhost:3000
+make console-dev # Launch SolidJS Vite HMR (:5173) + live QEMU backend (:3000) without restarting QEMU
 make run-ota    # Interactive QEMU boot ready for live TCP OTA pushes (:8080)
 make run-hang   # Interactive QEMU boot (zero-root, OVMF + i6300esb; Ctrl-A X to exit)
 make run-good   # Interactive QEMU boot with healthy Slot B candidate image

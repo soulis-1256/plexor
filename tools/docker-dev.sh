@@ -31,6 +31,7 @@ fi
 
 DOCKER_ARGS=(
     --rm
+    --init
     -u "$(id -u):$(id -g)"
     -e "HOME=/tmp/qnx-home"
     -e "QNX_ENV=/opt/qnx800/qnxsdp-env.sh"
@@ -39,6 +40,11 @@ DOCKER_ARGS=(
     -v "${QNX_CFG_DIR}:/opt/qnx-cfg-ro:ro"
     -w /workspace
 )
+
+# Optional container name to isolate concurrent sessions (e.g. console vs smoke)
+if [ -n "${QGUARD_DOCKER_NAME:-}" ]; then
+    DOCKER_ARGS+=(--name "$QGUARD_DOCKER_NAME")
+fi
 
 # Optional port forwarding (e.g. QGUARD_DOCKER_PORTS="8000:8000 8080:8080")
 if [ -n "${QGUARD_DOCKER_PORTS:-}" ]; then

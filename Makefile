@@ -20,19 +20,25 @@ AGENT_HDRS   := qnx/agent/qguard_ota.h qnx/agent/qguard_status.h qnx/agent/qguar
 VERIFY_SRCS  := qnx/verify/qguard_verify.c
 
 .PHONY: all clean image shell uefi tools dev-keys qnx-wdt qnx-agent qnx-verify ifs bundles \
-        disk-hang disk-good disk-ota run-hang run-good run-ota console-ui console smoke
+        disk-hang disk-good disk-ota run-hang run-good run-ota console-ui console console-dev smoke
 
 CONSOLE_PORT ?= 3000
+VITE_PORT    ?= 5173
 
 ifneq ($(QGUARD_IN_DOCKER),1)
 
 # --- Host-side entrypoints (automatically dispatched into Docker) ---
 
 all uefi tools dev-keys qnx-wdt qnx-agent qnx-verify ifs bundles disk-hang disk-good disk-ota run-hang run-good run-ota console-ui smoke:
-	@./tools/docker-dev.sh "make $@"
+	@QGUARD_DOCKER_NAME="qguard-$@-$$$$" ./tools/docker-dev.sh "make $@"
 
 console:
-	@QGUARD_DOCKER_PORTS="$(CONSOLE_PORT):$(CONSOLE_PORT)" ./tools/docker-dev.sh "make console CONSOLE_PORT=$(CONSOLE_PORT)"
+	@QGUARD_DOCKER_NAME="qguard-console-$$$$" QGUARD_DOCKER_PORTS="$(CONSOLE_PORT):$(CONSOLE_PORT)" \
+	    ./tools/docker-dev.sh "make console CONSOLE_PORT=$(CONSOLE_PORT)"
+
+console-dev:
+	@QGUARD_DOCKER_NAME="qguard-console-dev-$$$$" QGUARD_DOCKER_PORTS="$(CONSOLE_PORT):$(CONSOLE_PORT) $(VITE_PORT):$(VITE_PORT)" \
+	    ./tools/docker-dev.sh "make console-dev CONSOLE_PORT=$(CONSOLE_PORT) VITE_PORT=$(VITE_PORT)"
 
 image:
 	docker build -t $(DOCKER_IMAGE) .
@@ -270,6 +276,9 @@ $(BUILD)/console-dist/index.html: host/console/node_modules/.installed $(CONSOLE
 
 console: disk-ota bundles tools console-ui
 	python3 host/console/server.py --host 0.0.0.0 --port $(CONSOLE_PORT)
+
+console-dev: disk-ota bundles tools host/console/node_modules/.installed
+	CONSOLE_PORT=$(CONSOLE_PORT) VITE_PORT=$(VITE_PORT) bash host/console/dev.sh
 
 smoke: disk-hang disk-good disk-ota bundles
 	python3 tests/smoke_test.py
