@@ -31,7 +31,7 @@ export function HeaderBar(props: HeaderBarProps) {
         tone: 'warn',
       };
     }
-    return { label: 'QNX 8.0 Online', tone: 'ok' };
+    return { label: 'QNX Online', tone: 'ok' };
   };
 
   return (
@@ -42,12 +42,12 @@ export function HeaderBar(props: HeaderBarProps) {
           <span class="mast-name">QGUARD</span>
         </div>
         <span class="mast-thesis">
-          Two complete QNX 8.0 OS slots. Updates only write to Standby—never the running OS.
+          Two complete QNX OS slots. Updates only write to Standby—never the running OS.
         </span>
       </div>
 
       <div class="mast-right">
-        <div class={`mast-status tone-${statusInfo().tone}`} title="Live QEMU QNX 8.0 target state">
+        <div class={`mast-status tone-${statusInfo().tone}`} title="Live QEMU QNX target state">
           <span class={`sig-dot dot-${statusInfo().tone}`} />
           <span class="mast-status-txt">{statusInfo().label}</span>
         </div>
@@ -57,7 +57,7 @@ export function HeaderBar(props: HeaderBarProps) {
           class="mast-btn mast-btn-power"
           disabled={props.busy || (!isOffOrCut() && !isOnline())}
           onClick={() => (isOffOrCut() ? props.onBoot() : props.onReboot())}
-          title={isOffOrCut() ? 'Cold-boot QNX 8.0 target' : 'Clean reboot QNX 8.0 target'}
+          title={isOffOrCut() ? 'Cold-boot QNX target' : 'Clean reboot QNX target'}
         >
           {isOffOrCut() ? <Power size={13} /> : <RefreshCw size={13} />}
           <span>{isOffOrCut() ? 'Power On' : 'Restart'}</span>

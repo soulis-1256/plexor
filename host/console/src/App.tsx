@@ -12,7 +12,7 @@ import {
 import { HeaderBar } from './components/HeaderBar';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { ScenarioGuide } from './components/ScenarioGuide';
-import { SystemDiagram } from './components/SystemDiagram';
+import { SystemDiagram, type SecurityPulse } from './components/SystemDiagram';
 import {
   getActiveSlot,
   getNextSafeUpdateBundle,
@@ -97,8 +97,34 @@ export function App() {
     ...EMPTY_COMPLETED,
   });
   const [securityChecks, setSecurityChecks] = createSignal({ forged: false, downgrade: false });
+  const [securityPulse, setSecurityPulse] = createSignal<SecurityPulse | null>(null);
   const [activeRun, setActiveRun] = createSignal<ActiveRunState | null>(null);
   const [outcomes, setOutcomes] = createSignal<Partial<Record<ScenarioId, ScenarioOutcome>>>({});
+
+  let pulseTimer: number | undefined;
+  const clearSecurityPulse = () => {
+    if (pulseTimer !== undefined) {
+      window.clearTimeout(pulseTimer);
+      pulseTimer = undefined;
+    }
+    setSecurityPulse(null);
+  };
+  const triggerSecurityPulse = (kind: 'forged' | 'downgrade') => {
+    if (pulseTimer !== undefined) {
+      window.clearTimeout(pulseTimer);
+    }
+    setSecurityPulse({ kind, id: Date.now() });
+    pulseTimer = window.setTimeout(() => {
+      pulseTimer = undefined;
+      setSecurityPulse(null);
+    }, 5500);
+  };
+
+  onCleanup(() => {
+    if (pulseTimer !== undefined) {
+      window.clearTimeout(pulseTimer);
+    }
+  });
 
   const markComplete = (id: ScenarioId, outcome: ScenarioOutcome) => {
     setCompletedIds((prev) => ({ ...prev, [id]: true }));
@@ -198,6 +224,7 @@ export function App() {
 
   const handleResetDisk = async () => {
     setBusy(true);
+    clearSecurityPulse();
     setActiveRun(null);
     setCompletedIds({ ...EMPTY_COMPLETED });
     setSecurityChecks({ forged: false, downgrade: false });
@@ -213,6 +240,7 @@ export function App() {
   const handleRunSafeUpdate = async () => {
     const plan = getNextSafeUpdateBundle(state);
     if (!plan.available) return;
+    clearSecurityPulse();
     const baselineSlot = getActiveSlot(state);
     const baselineRollbacks = state.target?.meta.rollback_count ?? 0;
 
@@ -246,6 +274,7 @@ export function App() {
       });
       if (!res.ok && res.http_status === 403) {
         setSecurityChecks((p) => ({ ...p, forged: true }));
+        triggerSecurityPulse('forged');
         markComplete('02_security', {
           kind: 'ok',
           text: 'Blocked before disk write — forged Ed25519 signature rejected (HTTP 403).',
@@ -267,6 +296,7 @@ export function App() {
       const res = await pushBundle({ bundle_id: 'v1-downgrade', reboot: false });
       if (!res.ok && res.http_status === 409) {
         setSecurityChecks((p) => ({ ...p, downgrade: true }));
+        triggerSecurityPulse('downgrade');
         markComplete('02_security', {
           kind: 'ok',
           text: 'Downgrade blocked — v1.0.0 is below the active security version floor (HTTP 409).',
@@ -287,6 +317,7 @@ export function App() {
     bundleId: string,
     label: string,
   ) => {
+    clearSecurityPulse();
     const baselineSlot = getActiveSlot(state);
     const targetSlot = getStandbySlot(state);
     const baselineRollbacks = state.target?.meta.rollback_count ?? 0;
@@ -312,6 +343,7 @@ export function App() {
   };
 
   const handleRunPowerCut = async () => {
+    clearSecurityPulse();
     const baselineSlot = getActiveSlot(state);
     const targetSlot = getStandbySlot(state);
     const baselineRollbacks = state.target?.meta.rollback_count ?? 0;
@@ -367,7 +399,7 @@ export function App() {
       />
 
       <main class="editorial-main">
-        <SystemDiagram state={state} />
+        <SystemDiagram state={state} securityPulse={securityPulse()} />
         <ScenarioGuide
           state={state}
           selectedId={selectedId()}

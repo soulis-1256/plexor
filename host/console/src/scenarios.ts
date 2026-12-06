@@ -19,7 +19,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     tabLabel: 'Update',
     title: 'Safe OS Update',
     whatItTests:
-      'Streams a signed QNX 8.0 release strictly into the inactive Standby slot, reboots into it under the hardware watchdog, verifies system health, and commits the swap.',
+      'Streams a signed QNX release strictly into the inactive Standby slot, reboots into it under the hardware watchdog, verifies system health, and commits the swap.',
     whatToWatch:
       'Watch the Active slot remain untouched while Standby fills up, then both slots swap roles cleanly.',
     nextId: '02_security',

@@ -1,11 +1,26 @@
 import { createEffect, createSignal, onCleanup } from 'solid-js';
-import { ArrowLeft, ArrowLeftRight, ArrowRight, Check, Lock, ShieldCheck, X } from 'lucide-solid';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowRight,
+  Check,
+  Lock,
+  ShieldAlert,
+  ShieldCheck,
+  X,
+} from 'lucide-solid';
 import { formatBytes } from '../api';
 import { epochToVersion, getActiveSlot } from '../scenarios';
 import type { ConsoleSnapshot, SlotName } from '../types';
 
+export interface SecurityPulse {
+  kind: 'forged' | 'downgrade';
+  id: number;
+}
+
 interface SystemDiagramProps {
   state: ConsoleSnapshot;
+  securityPulse: SecurityPulse | null;
 }
 
 const BOOT_MILESTONES = [
@@ -14,6 +29,36 @@ const BOOT_MILESTONES = [
   { id: 'kernel', label: 'QNX Boot' },
   { id: 'verify', label: 'Health Check' },
 ] as const;
+
+type MilestoneId = (typeof BOOT_MILESTONES)[number]['id'];
+type BayTone = 'active' | 'standby' | 'flashing' | 'trial' | 'cut';
+type GateMode = 'live' | 'ok' | 'idle';
+
+interface BayViewModel {
+  tone: BayTone;
+  flag: string;
+  version: string;
+  caption: string;
+  kernelPct: number;
+  kernelVal: string;
+  kernelSub: string;
+  kernelTone: BayTone;
+  rootPct: number;
+  rootVal: string;
+  rootSub: string;
+  rootTone: BayTone;
+  gateMode: GateMode;
+  gateSub: string;
+  sealKicker: string;
+  sealSub: string;
+  sealVal: string;
+  sealMeta: string;
+  sealTone: 'ok' | 'accent' | 'warn' | 'danger' | 'muted';
+  sealPulsing: boolean;
+  footLeft: string;
+  pointerActive: boolean;
+  pointerLabel: string;
+}
 
 export function SystemDiagram(props: SystemDiagramProps) {
   const [nowMs, setNowMs] = createSignal(Date.now());
@@ -39,8 +84,9 @@ export function SystemDiagram(props: SystemDiagramProps) {
   const activeSlot = (): SlotName => getActiveSlot(props.state);
 
   const uefiPointerSlot = (): SlotName => {
-    if (bp().booting_slot && (vmState() === 'booting' || bp().stage === 'hang_or_fail')) {
-      return bp().booting_slot!;
+    const bootSlot = bp().booting_slot;
+    if (bootSlot && (vmState() === 'booting' || bp().stage === 'hang_or_fail')) {
+      return bootSlot;
     }
     if (vmState() === 'booting' && meta()?.state === 'TRIAL') {
       const pend = meta()?.pending_slot;
@@ -50,7 +96,8 @@ export function SystemDiagram(props: SystemDiagramProps) {
   };
 
   const flashingSlot = (): SlotName | null => {
-    if (transfer().active && transfer().target_slot) return transfer().target_slot as SlotName;
+    const tSlot = transfer().target_slot;
+    if (transfer().active && (tSlot === 'A' || tSlot === 'B')) return tSlot;
     if (targetOta()?.in_progress && props.state.target?.running_slot) {
       return props.state.target.running_slot === 'A' ? 'B' : 'A';
     }
@@ -66,11 +113,11 @@ export function SystemDiagram(props: SystemDiagramProps) {
     return { rem, windowSec: p.wdt_window_sec, pct, critical: rem <= 2.5 };
   };
 
-  const milestoneState = (id: (typeof BOOT_MILESTONES)[number]['id']) => {
+  const milestoneState = (id: MilestoneId): 'pill-ok' | 'pill-warn' | 'pill-cut' | 'pill-idle' => {
     const st = bp().stage;
     const running = vmState() === 'running' && props.state.vm.agent_reachable;
-    if (vmState() === 'power_cut' || vmState() === 'off') return 'ms-idle';
-    if (running && st !== 'hang_or_fail') return 'ms-done';
+    if (vmState() === 'power_cut' || vmState() === 'off') return 'pill-idle';
+    if (running && st !== 'hang_or_fail') return 'pill-ok';
 
     const order: Record<string, number> = {
       idle: -1,
@@ -84,34 +131,41 @@ export function SystemDiagram(props: SystemDiagramProps) {
       hang_or_fail: 3,
       committed: 4,
     };
-    const idxMap = { uefi: 0, wdt: 1, kernel: 2, verify: 3 };
+    const idxMap: Record<MilestoneId, number> = { uefi: 0, wdt: 1, kernel: 2, verify: 3 };
     const idx = idxMap[id];
     const cur = order[st] ?? -1;
 
-    if (st === 'rollback' && idx === 0) return 'ms-fault';
+    if (st === 'rollback' && idx === 0) return 'pill-cut';
     if (st === 'hang_or_fail') {
       const failedAtCheck = bp().checks.length > 0;
-      if (idx === 0) return 'ms-done';
-      if (idx === 1) return 'ms-active';
+      if (idx === 0) return 'pill-ok';
+      if (idx === 1) return 'pill-warn';
       if (failedAtCheck) {
-        if (idx === 2) return 'ms-done';
-        if (idx === 3) return 'ms-fault';
+        if (idx === 2) return 'pill-ok';
+        if (idx === 3) return 'pill-cut';
       } else {
-        if (idx === 2) return 'ms-fault';
-        return 'ms-idle';
+        if (idx === 2) return 'pill-cut';
+        return 'pill-idle';
       }
     }
-    if (idx < cur) return 'ms-done';
-    if (idx === cur) return 'ms-active';
-    return 'ms-idle';
+    if (idx < cur) return 'pill-ok';
+    if (idx === cur) return 'pill-warn';
+    return 'pill-idle';
   };
 
-  const describeBay = (slot: SlotName) => {
+  const gatePillClass = (mode: GateMode, id: MilestoneId): 'pill-ok' | 'pill-warn' | 'pill-cut' | 'pill-idle' => {
+    if (mode === 'ok') return 'pill-ok';
+    if (mode === 'idle') return 'pill-idle';
+    return milestoneState(id);
+  };
+
+  const describeBay = (slot: SlotName): BayViewModel => {
     const isFlashing = flashingSlot() === slot;
     const isStained = stain().slot === slot;
     const trialTargetSlot = (): SlotName | null => {
-      if (bp().booting_slot && (bp().boot_mode === 'TRIAL' || bp().stage === 'hang_or_fail')) {
-        return bp().booting_slot;
+      const bootSlot = bp().booting_slot;
+      if (bootSlot && (bp().boot_mode === 'TRIAL' || bp().stage === 'hang_or_fail')) {
+        return bootSlot;
       }
       if (vmState() === 'booting' && meta()?.state === 'TRIAL') {
         const pend = meta()?.pending_slot;
@@ -130,7 +184,10 @@ export function SystemDiagram(props: SystemDiagramProps) {
 
     const minEpoch = meta()?.min_epoch ?? 1;
     const slotEpoch = slot === 'A' ? (meta()?.slot_a_epoch ?? 1) : (meta()?.slot_b_epoch ?? 0);
+    const slotIfsSize = slot === 'A' ? (meta()?.slot_a_ifs_size ?? 0) : (meta()?.slot_b_ifs_size ?? 0);
+    const ifsSizeLabel = slotIfsSize > 0 ? `${formatBytes(slotIfsSize)} · 16 MiB GPT` : '16 MiB raw GPT';
     const isUncommittedTrialRemnant = !isConfirmedActive && slotEpoch > minEpoch;
+
     const knownVersion =
       props.state.target?.running_slot === slot
         ? `v${props.state.target.version}`
@@ -149,23 +206,42 @@ export function SystemDiagram(props: SystemDiagramProps) {
     const rootTotal = tr.root_size;
     const overallPct = totalBytes > 0 ? Math.max(0, Math.min(100, (bytesDone / totalBytes) * 100)) : 0;
     const ifsPct = ifsTotal > 0 ? Math.max(0, Math.min(100, (bytesDone / ifsTotal) * 100)) : overallPct;
+    const rootDone = ifsTotal > 0 ? Math.max(0, bytesDone - ifsTotal) : 0;
     const rootPct =
       rootTotal > 0 && bytesDone > ifsTotal
-        ? Math.max(0, Math.min(100, ((bytesDone - ifsTotal) / rootTotal) * 100))
+        ? Math.max(0, Math.min(100, (rootDone / rootTotal) * 100))
         : 0;
 
     if (isFlashing) {
+      const bundle = props.state.bundles.find((b) => b.id === tr.bundle_id);
+      const pendingEpoch = bundle?.epoch ?? Math.max(minEpoch + 1, slotEpoch || 2);
       return {
         tone: 'flashing',
         flag: 'WRITING UPDATE',
         version: tr.bundle_id ? tr.bundle_id.replace('v2-', 'v2 ') : 'Updating',
-        caption: 'Receiving verified QNX 8.0 image while the active OS keeps running uninterrupted.',
+        caption: 'Receiving verified QNX image while the active OS keeps running uninterrupted.',
         kernelPct: ifsPct,
         kernelVal: ifsPct >= 100 ? 'Written' : `${Math.round(ifsPct)}%`,
+        kernelSub:
+          ifsTotal > 0
+            ? `${formatBytes(Math.min(bytesDone, ifsTotal))} / ${formatBytes(ifsTotal)}`
+            : '16 MiB raw GPT',
+        kernelTone: 'flashing',
         rootPct,
-        rootVal: rootPct > 0 ? `${Math.round(rootPct)}%` : 'Queued',
-        showMilestones: false,
-        ledgerNote: 'Streaming Ed25519-verified payload to inactive partitions',
+        rootVal: rootPct >= 100 ? 'Written' : rootPct > 0 ? `${Math.round(rootPct)}%` : 'Queued',
+        rootSub:
+          rootTotal > 0
+            ? `${formatBytes(Math.min(rootDone, rootTotal))} / ${formatBytes(rootTotal)}`
+            : '32 MiB QNX6',
+        rootTone: 'flashing',
+        gateMode: 'idle',
+        gateSub: 'Staged offline — boots under watchdog next',
+        sealKicker: 'Layer 04 · Cryptographic & Rollback Seal',
+        sealSub: 'Ed25519 signature & epoch verified before first disk write',
+        sealVal: 'Header Verified',
+        sealMeta: `Epoch ${pendingEpoch} (Pending)`,
+        sealTone: 'accent',
+        sealPulsing: false,
         footLeft:
           totalBytes > 0
             ? `${formatBytes(bytesDone)} / ${formatBytes(totalBytes)} streamed (${Math.round(overallPct)}%)`
@@ -186,10 +262,22 @@ export function SystemDiagram(props: SystemDiagramProps) {
           : 'New kernel stopped responding. Hardware watchdog timer will force a reset.',
         kernelPct: failedCheck ? 100 : 42,
         kernelVal: failedCheck ? 'Booted' : 'Frozen',
+        kernelSub: ifsSizeLabel,
+        kernelTone: failedCheck ? 'trial' : 'cut',
         rootPct: failedCheck ? 100 : 0,
-        rootVal: failedCheck ? 'Failed check' : 'Unreached',
-        showMilestones: true,
-        ledgerNote: '',
+        rootVal: failedCheck ? 'Self-Test Fail' : 'Unreached',
+        rootSub: '32 MiB QNX6',
+        rootTone: 'cut',
+        gateMode: 'live',
+        gateSub: failedCheck
+          ? 'Health check vetoed commit — awaiting rollback'
+          : 'Kernel stalled in early boot — awaiting WDT reset',
+        sealKicker: 'Layer 04 · Cryptographic & Rollback Seal',
+        sealSub: `Commit vetoed — rollback floor remains locked at Epoch ${minEpoch}`,
+        sealVal: 'Uncommitted',
+        sealMeta: `Floor Unchanged (${minEpoch})`,
+        sealTone: 'danger',
+        sealPulsing: false,
         footLeft: failedCheck
           ? 'Health check vetoed commit — awaiting hardware rollback'
           : 'Kernel frozen — awaiting hardware watchdog reset',
@@ -202,17 +290,28 @@ export function SystemDiagram(props: SystemDiagramProps) {
       const checks = bp().checks;
       const passed = checks.filter((c) => c.status === 'pass').length;
       const cd = wdtCountdown();
+      const trialEpoch = slotEpoch > 0 ? slotEpoch : minEpoch + 1;
       return {
         tone: 'trial',
         flag: 'TESTING NEW OS',
         version: 'Trial Boot',
         caption: 'Booting updated OS under hardware watchdog protection. Must pass health checks to stay active.',
         kernelPct: 100,
-        kernelVal: 'Booting',
-        rootPct: bp().stage === 'verify' ? 75 : bp().stage === 'kernel' ? 40 : 15,
-        rootVal: checks.length > 0 ? `${passed}/${checks.length} checks` : 'Starting',
-        showMilestones: true,
-        ledgerNote: '',
+        kernelVal: bp().stage === 'ovmf' || bp().stage === 'uefi' ? 'Loading' : 'Booted',
+        kernelSub: ifsSizeLabel,
+        kernelTone: 'trial',
+        rootPct: bp().stage === 'verify' ? 80 : bp().stage === 'network' ? 55 : bp().stage === 'kernel' ? 35 : 14,
+        rootVal: checks.length > 0 ? `${passed}/${checks.length} Checks` : bp().stage === 'verify' ? 'Verifying' : 'Mounting',
+        rootSub: '32 MiB QNX6',
+        rootTone: 'trial',
+        gateMode: 'live',
+        gateSub: 'Running live verification checks under hardware watchdog',
+        sealKicker: 'Layer 04 · Cryptographic & Rollback Seal',
+        sealSub: 'Version floor advances only after all health checks pass',
+        sealVal: 'Ed25519 Valid',
+        sealMeta: `Epoch ${trialEpoch} (Trial)`,
+        sealTone: 'warn',
+        sealPulsing: false,
         footLeft: cd
           ? `Hardware watchdog armed — ${cd.rem.toFixed(1)}s until auto-reset`
           : 'Booting trial slot under watchdog timer...',
@@ -222,30 +321,42 @@ export function SystemDiagram(props: SystemDiagramProps) {
     }
 
     if (isStained) {
+      const st = stain();
       const stainPct =
-        stain().total_bytes > 0
-          ? Math.max(10, Math.min(92, (stain().bytes_written / stain().total_bytes) * 100))
-          : 22;
-      const ifsCut =
-        stain().ifs_size > 0
-          ? Math.min(100, (stain().bytes_written / stain().ifs_size) * 100)
-          : stainPct;
-      const rootCut =
-        stain().root_size > 0 && stain().bytes_written > stain().ifs_size
-          ? Math.min(100, ((stain().bytes_written - stain().ifs_size) / stain().root_size) * 100)
-          : 0;
+        st.total_bytes > 0 ? Math.max(10, Math.min(92, (st.bytes_written / st.total_bytes) * 100)) : 22;
+      const kCutBytes = st.ifs_size > 0 ? Math.min(st.bytes_written, st.ifs_size) : st.bytes_written;
+      const rCutBytes = st.ifs_size > 0 ? Math.max(0, st.bytes_written - st.ifs_size) : 0;
+      const ifsCut = st.ifs_size > 0 ? Math.min(100, (kCutBytes / st.ifs_size) * 100) : stainPct;
+      const rootCut = st.root_size > 0 && rCutBytes > 0 ? Math.min(100, (rCutBytes / st.root_size) * 100) : 0;
+      const kCompleteBeforeCut = st.ifs_size > 0 && kCutBytes >= st.ifs_size && rCutBytes > 0;
       return {
         tone: 'cut',
         flag: 'INCOMPLETE WRITE',
         version: 'Interrupted',
         caption: 'Power died mid-flash. Partial corrupted blocks stay strictly isolated from the active OS.',
         kernelPct: ifsCut,
-        kernelVal: 'Partial write',
+        kernelVal: kCompleteBeforeCut ? 'Uncommitted' : 'Partial Cut',
+        kernelSub:
+          st.ifs_size > 0
+            ? `${formatBytes(kCutBytes)} / ${formatBytes(st.ifs_size)}`
+            : `${formatBytes(kCutBytes)} / 16 MiB GPT`,
+        kernelTone: 'cut',
         rootPct: rootCut,
-        rootVal: rootCut > 0 ? 'Incomplete' : 'Unwritten',
-        showMilestones: false,
-        ledgerNote: 'Isolated from boot — ping-pong metadata never flipped',
-        footLeft: `Power cut at ${formatBytes(stain().bytes_written)} — ignored on cold boot`,
+        rootVal: rCutBytes > 0 ? 'Partial Cut' : 'Unwritten',
+        rootSub:
+          rCutBytes > 0
+            ? `${formatBytes(rCutBytes)} / ${st.root_size > 0 ? formatBytes(st.root_size) : '32 MiB QNX6'}`
+            : '0 B · 32 MiB QNX6',
+        rootTone: 'cut',
+        gateMode: 'idle',
+        gateSub: 'Aborted before boot switch — never selected by UEFI',
+        sealKicker: 'Layer 04 · Cryptographic & Rollback Seal',
+        sealSub: 'Ping-pong metadata never flipped — partial write ignored on boot',
+        sealVal: 'Uncommitted',
+        sealMeta: 'Metadata Untouched',
+        sealTone: 'danger',
+        sealPulsing: false,
+        footLeft: `Power cut at ${formatBytes(st.bytes_written)} — ignored on cold boot`,
         pointerActive: false,
         pointerLabel: '✕ ISOLATED CORRUPTION',
       };
@@ -253,6 +364,9 @@ export function SystemDiagram(props: SystemDiagramProps) {
 
     if (isConfirmedActive) {
       const powerCutNote = vmState() === 'power_cut';
+      const pulse = !powerCutNote && !isTrialBootingOther ? props.securityPulse : null;
+      const isColdBootingActive = !powerCutNote && !isTrialBootingOther && vmState() === 'booting';
+
       return {
         tone: 'active',
         flag: powerCutNote ? 'ACTIVE · INTACT' : isTrialBootingOther ? 'SAFE FALLBACK' : 'ACTIVE · LOCKED',
@@ -261,25 +375,60 @@ export function SystemDiagram(props: SystemDiagramProps) {
           ? 'Untouched by the sudden power cut. Ping-pong metadata still points here for cold boot.'
           : isTrialBootingOther
             ? 'Last confirmed OS kept untouched on disk in case the trial slot fails.'
-            : 'Currently running QNX 8.0. Updates never write to this slot.',
+            : 'Currently running QNX. Updates never write to this slot.',
         kernelPct: 100,
-        kernelVal: 'Verified',
+        kernelVal: isColdBootingActive ? 'Booting' : 'Verified',
+        kernelSub: ifsSizeLabel,
+        kernelTone: 'active',
         rootPct: 100,
-        rootVal: 'Verified',
-        showMilestones: !powerCutNote && !isTrialBootingOther,
-        ledgerNote: powerCutNote
-          ? 'Confirmed OS intact — safe to cold-boot immediately'
-          : 'Protected fallback copy — ready for instant rollback',
+        rootVal: isColdBootingActive ? 'Mounting' : 'Verified',
+        rootSub: '32 MiB QNX6 · RO',
+        rootTone: 'active',
+        gateMode: powerCutNote || isTrialBootingOther ? 'ok' : 'live',
+        gateSub: powerCutNote
+          ? 'Confirmed boot target — ready for cold boot'
+          : isTrialBootingOther
+            ? 'Confirmed fallback — instant rollback target'
+            : isColdBootingActive
+              ? 'Cold-booting confirmed OS image...'
+              : 'All boot & health checks confirmed',
+        sealKicker: pulse
+          ? pulse.kind === 'forged'
+            ? 'Layer 04 · Security Gate Blocked'
+            : 'Layer 04 · Anti-Rollback Blocked'
+          : 'Layer 04 · Cryptographic & Rollback Seal',
+        sealSub: pulse
+          ? pulse.kind === 'forged'
+            ? 'Forged Ed25519 signature rejected from header — 0 bytes written'
+            : `Release below Floor Epoch ${minEpoch} rejected — 0 bytes written`
+          : 'Pre-write Ed25519 gate + monotonic version floor',
+        sealVal: pulse
+          ? pulse.kind === 'forged'
+            ? 'FORGED SIG · 403'
+            : 'DOWNGRADE · 409'
+          : 'Ed25519 Verified',
+        sealMeta: pulse
+          ? pulse.kind === 'forged'
+            ? 'Ed25519 Header Gate'
+            : `Floor Locked · Epoch ${minEpoch}`
+          : `Floor Epoch ${minEpoch}`,
+        sealTone: pulse ? 'danger' : 'ok',
+        sealPulsing: pulse !== null,
         footLeft: powerCutNote
           ? 'Confirmed OS preserved on disk'
           : isTrialBootingOther
             ? 'Ready for automatic hardware rollback'
             : 'Protected — zero writes allowed here',
         pointerActive: uefiPointerSlot() === slot,
-        pointerLabel: powerCutNote ? '● UEFI BOOT TARGET' : isTrialBootingOther ? '○ FALLBACK COPY' : '● UEFI ACTIVE POINTER',
+        pointerLabel: powerCutNote
+          ? '● UEFI BOOT TARGET'
+          : isTrialBootingOther
+            ? '○ FALLBACK COPY'
+            : '● UEFI ACTIVE POINTER',
       };
     }
 
+    const blockedAtGate = props.securityPulse !== null;
     return {
       tone: 'standby',
       flag: isUncommittedTrialRemnant ? 'ROLLED BACK' : 'STANDBY',
@@ -288,15 +437,37 @@ export function SystemDiagram(props: SystemDiagramProps) {
         ? 'Rejected trial image sits inactive here. Ignored by UEFI until overwritten by the next update.'
         : slotEpoch > 0
           ? 'Previous confirmed OS kept as rollback fallback and safe target for the next update.'
-          : 'Inactive backup slot. Safe target for streaming the next QNX 8.0 release.',
-      kernelPct: slotEpoch > 0 ? 18 : 0,
+          : 'Inactive backup slot. Safe target for streaming the next QNX release.',
+      kernelPct: slotEpoch > 0 ? 100 : 0,
       kernelVal: isUncommittedTrialRemnant ? 'Rejected' : slotEpoch > 0 ? 'Standby' : 'Empty',
-      rootPct: slotEpoch > 0 ? 18 : 0,
+      kernelSub: ifsSizeLabel,
+      kernelTone: 'standby',
+      rootPct: slotEpoch > 0 ? 100 : 0,
       rootVal: isUncommittedTrialRemnant ? 'Rejected' : slotEpoch > 0 ? 'Standby' : 'Empty',
-      showMilestones: false,
-      ledgerNote: isUncommittedTrialRemnant
-        ? 'Failed trial isolated — ready to be overwritten by next update'
-        : 'Inactive partition pair — writes here never affect the running OS',
+      rootSub: '32 MiB QNX6',
+      rootTone: 'standby',
+      gateMode: 'idle',
+      gateSub: isUncommittedTrialRemnant
+        ? 'Previous trial failed gate — ignored by UEFI'
+        : 'Runs automatically on next trial boot',
+      sealKicker: 'Layer 04 · Cryptographic & Rollback Seal',
+      sealSub: blockedAtGate
+        ? '0 bytes written — invalid update blocked at active OS gate'
+        : 'Pre-write Ed25519 gate + monotonic version floor',
+      sealVal: blockedAtGate
+        ? 'Untouched (0 B)'
+        : isUncommittedTrialRemnant
+          ? 'Vetoed Trial'
+          : slotEpoch > 0
+            ? 'Fallback Copy'
+            : 'Unprovisioned',
+      sealMeta: isUncommittedTrialRemnant
+        ? 'Below Commit'
+        : slotEpoch > 0
+          ? `Epoch ${slotEpoch}`
+          : 'Ready for Update',
+      sealTone: 'muted',
+      sealPulsing: false,
       footLeft: 'Safe target for next OS update',
       pointerActive: false,
       pointerLabel: isUncommittedTrialRemnant ? '○ REJECTED TRIAL' : '○ STANDBY',
@@ -355,7 +526,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
             <div class="bay-meta">
               <div class="bay-ver-row">
                 <span class="bay-ver">{info().version}</span>
-                <span class="bay-os-tag">QNX 8.0</span>
+                <span class="bay-os-tag">QNX</span>
               </div>
               <p class="bay-caption">{info().caption}</p>
             </div>
@@ -363,54 +534,73 @@ export function SystemDiagram(props: SystemDiagramProps) {
           <span class={`bay-flag flag-${info().tone}`}>{info().flag}</span>
         </div>
 
-        <div class="bay-ledger">
-          <div class="ledger-row">
-            <span class="ledger-key">Boot Kernel</span>
-            <div class="ledger-track">
-              <div
-                class={`ledger-fill fill-${info().tone}`}
-                style={{ width: `${info().kernelPct}%` }}
-              />
+        {/* 4-Slab OS Architecture Stack — fills bay vertically with live state */}
+        <div class="slab-stack">
+          {/* Layer 01: Boot Kernel */}
+          <div class="os-slab">
+            <div
+              class={`slab-fill sfill-${info().kernelTone}`}
+              style={{ width: `${info().kernelPct}%` }}
+            />
+            <div class="slab-l">
+              <div class="slab-k">Layer 01 · Boot Kernel (IFS_{slot})</div>
+              <div class="slab-t">QNX Microkernel &amp; Startup</div>
             </div>
-            <span class="ledger-val">{info().kernelVal}</span>
+            <div class="slab-r">
+              <div class={`slab-big sval-${info().kernelTone}`}>{info().kernelVal}</div>
+              <div class="slab-sub">{info().kernelSub}</div>
+            </div>
           </div>
 
-          <div class="ledger-row">
-            <span class="ledger-key">OS /system</span>
-            <div class="ledger-track">
-              <div
-                class={`ledger-fill fill-${info().tone}`}
-                style={{ width: `${info().rootPct}%` }}
-              />
+          {/* Layer 02: Immutable System */}
+          <div class="os-slab">
+            <div
+              class={`slab-fill sfill-${info().rootTone}`}
+              style={{ width: `${info().rootPct}%` }}
+            />
+            <div class="slab-l">
+              <div class="slab-k">Layer 02 · Immutable System (ROOT_{slot})</div>
+              <div class="slab-t">Read-Only /system Filesystem &amp; Services</div>
             </div>
-            <span class="ledger-val">{info().rootVal}</span>
+            <div class="slab-r">
+              <div class={`slab-big sval-${info().rootTone}`}>{info().rootVal}</div>
+              <div class="slab-sub">{info().rootSub}</div>
+            </div>
           </div>
 
-          <div class="ledger-row ledger-row-gate">
-            <span class="ledger-key">Boot Gate</span>
-            {info().showMilestones ? (
-              <div class="gate-steps">
-                {BOOT_MILESTONES.map((m) => {
-                  const st = () => milestoneState(m.id);
-                  return (
-                    <span class={`gate-step ${st()}`}>
-                      <span class="gate-mark">
-                        {st() === 'ms-done' ? (
-                          <Check size={10} />
-                        ) : st() === 'ms-fault' ? (
-                          <X size={10} />
-                        ) : (
-                          '·'
-                        )}
-                      </span>
-                      <span>{m.label}</span>
-                    </span>
-                  );
-                })}
+          {/* Layer 03: Post-Boot Verification Gate */}
+          <div class="os-slab os-slab-gate">
+            <div class="slab-l">
+              <div class="slab-k">Layer 03 · Post-Boot Gate</div>
+              <div class="slab-s">{info().gateSub}</div>
+            </div>
+            <div class="slab-gates">
+              {BOOT_MILESTONES.map((m) => {
+                const st = () => gatePillClass(info().gateMode, m.id);
+                return (
+                  <span class={`slab-gate-pill ${st()}`}>
+                    {st() === 'pill-ok' && <Check size={10} />}
+                    {st() === 'pill-cut' && <X size={10} />}
+                    <span>{m.label}</span>
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Layer 04: Cryptographic & Rollback Seal */}
+          <div class={`os-slab os-slab-seal ${info().sealPulsing ? 'is-pulse-blocked' : ''}`}>
+            <div class="slab-l">
+              <div class="slab-k slab-k-row">
+                {info().sealPulsing && <ShieldAlert size={12} class="seal-alert-icon" />}
+                <span>{info().sealKicker}</span>
               </div>
-            ) : (
-              <span class="ledger-note">{info().ledgerNote}</span>
-            )}
+              <div class="slab-s">{info().sealSub}</div>
+            </div>
+            <div class="slab-r">
+              <div class={`slab-big slab-big-sm seal-${info().sealTone}`}>{info().sealVal}</div>
+              <div class="slab-sub">{info().sealMeta}</div>
+            </div>
           </div>
         </div>
 

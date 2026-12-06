@@ -293,7 +293,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                   <span class="insp-mono">POST /api/ota/upload</span>
                 </div>
                 <p class="insp-desc">
-                  Push any Ed25519-signed QGuard bundle directly to the live QNX 8.0 target over HTTP.
+                  Push any Ed25519-signed QGuard bundle directly to the live QNX target over HTTP.
                 </p>
                 <div class="upload-row">
                   <input

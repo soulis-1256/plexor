@@ -68,7 +68,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
       return 'Power cut at 6 MiB! Standby is incomplete — click "Power Back On" above to prove recovery.';
     }
     if (run.stage === 'recovering') {
-      return `Cold-booting QNX 8.0 from untouched Slot ${run.baselineSlot}...`;
+      return `Cold-booting QNX from untouched Slot ${run.baselineSlot}...`;
     }
     if (props.state.transfer.active) {
       return `Streaming ${run.label} into inactive Slot ${run.targetSlot}...`;
@@ -100,7 +100,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
       return 'VM power is currently cut. Click Power On in the top bar or finish Step 05.';
     }
     if (!vmOnline() && !vmPowerCut()) {
-      return 'Waiting for live QNX 8.0 virtual machine to come online...';
+      return 'Waiting for live QNX virtual machine to come online...';
     }
     if (props.selectedId === '01_update' && !safeUpdate().available) {
       return 'Both v2.0.0 (A→B) and v3.0.0 (B→A) roundtrip updates completed. Click Reset to replay from v1.0.0.';
@@ -108,7 +108,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
     if (props.selectedId === '02_security' && minEpoch() < 2) {
       return 'Complete Step 01 first to raise the version floor above v1.0.0, or test Forged Signature now.';
     }
-    return 'Ready — click above to execute this test live on QNX 8.0.';
+    return 'Ready — click above to execute this test live on QNX.';
   };
 
   const completedCount = () =>
