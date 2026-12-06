@@ -12,7 +12,7 @@ QNX SDP 8.0 provides `mkqnximage --update`, which overwrites the live partition 
 
 **QGuard** supplies that full-OS resilience layer:
 - **Primary identity:** A standalone, clean-room, QNX-native A/B OS update engine, freestanding UEFI slot switcher, and hardware-watchdog rollback subsystem (*the RAUC / efibootguard equivalent for QNX 8.0*).
-- **Secondary interoperability:** Exposes a **Mender v3 Update Module adapter** (`qguard-mender-module`) so deployments already running Mender 5.2.0 on QNX 8.0 can delegate full-OS A/B updates directly to QGuard.
+- **Fleet-manager agnostic boundary:** Exposes native QNX `/dev/ota/status`, `/dev/ota/ctl`, and a bounded HTTP `:8080` API so any fleet orchestration backend (Mender, Eclipse hawkBit, Uptane, or an OEM cloud agent) can drive full-OS A/B updates without coupling into QGuard's core.
 - **Terminology discipline:** QGuard does not claim to be "unbrickable." Guarantees are defined precisely against the failure modes in Section 6.
 
 ---
@@ -23,9 +23,9 @@ QGuard strictly separates **platform-independent QNX OTA logic (~80%)** from **h
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ Host / Fleet Control Plane (Python / Web UI / CLI)                      │
+│ Host / Mission Control Plane (SolidJS + TypeScript UI / Python / CLI)   │
 │  - Signed bundle builder (qguard-bundle: Ed25519 + SHA-256)             │
-│  - Fleet Control Console (live Slot A/B, ping-pong state, fault tests)  │
+│  - Mission Control Console (live Slot A/B, ping-pong meta, fault tests) │
 └───────────────────────────────────┬─────────────────────────────────────┘
                                     │ HTTP/TCP (QEMU user-net, zero root)
 ┌───────────────────────────────────▼─────────────────────────────────────┐
@@ -35,7 +35,6 @@ QGuard strictly separates **platform-independent QNX OTA logic (~80%)** from **h
 │  - One-Shot Boot Verifier & CLI (qguard-verify / qguard-wdt)            │
 │  - Pluggable Watchdog HAL (qguard_wdt_ops_t -> i6300esb reference)      │
 │  - Ping-Pong Metadata Library (libqguardmeta -> raw GPT QGUARD_META)    │
-│  - Optional Mender v3 Update Module adapter (qguard-mender-module)      │
 └───────────────────────────────────┬─────────────────────────────────────┘
                                     │ Raw GPT QGUARD_META + i6300esb PCI
 ┌───────────────────────────────────▼─────────────────────────────────────┐
@@ -72,11 +71,10 @@ QGuard strictly separates **platform-independent QNX OTA logic (~80%)** from **h
 │   ├── libmeta/                # Shared raw GPT + ping-pong metadata library (host & QNX)
 │   ├── wdt/                    # Hardware watchdog drivers (i6300esb) & qguard-wdt CLI
 │   ├── agent/                  # QNX /dev/ota resource manager, Ed25519 verify, streaming flasher
-│   ├── verify/                 # One-shot deterministic boot verifier (qguard-verify -> commits & exits)
-│   └── mender/                 # Drop-in Mender v3 Update Module adapter
+│   └── verify/                 # One-shot deterministic boot verifier (qguard-verify -> commits & exits)
 ├── images/                     # Unified QNX 8.0 UEFI IFS, /system & /data buildfiles, init scripts & fault image
 ├── host/
-│   └── console/                # Fleet Control Web UI & HTTP server
+│   └── console/                # Mission Control Web Console (SolidJS + TypeScript UI & Python QEMU orchestrator)
 ├── tools/
 │   ├── docker-dev.sh           # Non-root Docker runner (Linux + WSL2 + KVM passthrough)
 │   ├── qguard_meta_tool.c      # Host CLI (qguard-meta) for QGUARD_META raw files & GPT disks
@@ -105,7 +103,7 @@ All partitions are 1 MiB aligned on a standard GPT disk (512-byte sectors) with 
 
 **Design invariant — Zero FAT32 ESP Writes During OTA:** Placing `IFS_A` and `IFS_B` in raw GPT partitions loaded via `EFI_BLOCK_IO_PROTOCOL` + `LoadImage(SourceBuffer)` ensures the OTA agent **never mounts or modifies the FAT32 ESP**. `BOOTX64.EFI` stays untouched on a read-only ESP, eliminating the FAT32 dirty-table power-loss vector entirely.
 
-**Design invariant — Slot-Agnostic OS Images & Signed `.qgb` Bundles (`include/qguard_bundle.h`):** OS images contain zero hardcoded slot or partition indices (`slot_init.sh` queries `QGUARD_META` at boot and resolves `ROOT_A`/`ROOT_B`/`DATA` by GPT Unique GUID), so a single Ed25519-signed `.qgb` bundle (`256`-byte packed header: `192`-byte signed metadata + `64`-byte Ed25519 signature, followed by raw `IFS` and optional `ROOT` payloads) upgrades either `A -> B` or `B -> A`. `qguardd` verifies the Ed25519 signature and monotonic anti-downgrade epoch from the initial 256 bytes **before** writing any disk sector, streams payloads directly to the inactive raw GPT partitions with streaming SHA-256 + `fsync()`, and exposes native QNX `/dev/ota/status`, `/dev/ota/ctl`, and HTTP `:8080` (`GET /status`, `GET /health`, `POST /update`, `POST /reboot`).
+**Design invariant — Slot-Agnostic OS Images & Signed `.qgb` Bundles (`include/qguard_bundle.h`):** OS images contain zero hardcoded slot or partition indices (`slot_init.sh` queries `QGUARD_META` at boot and resolves `ROOT_A`/`ROOT_B`/`DATA` by GPT Unique GUID), so a single Ed25519-signed `.qgb` bundle (`256`-byte packed header: `192`-byte signed metadata + `64`-byte Ed25519 signature, followed by raw `IFS` and optional `ROOT` payloads) upgrades either `A -> B` or `B -> A`. `qguardd` verifies the Ed25519 signature, monotonic anti-downgrade epoch, and confirmed-fallback protection (refusing any write whose target equals `active_slot`) from the initial 256 bytes **before** writing any disk sector, streams payloads directly to the inactive raw GPT partitions with streaming SHA-256 + `fsync()`, and exposes native QNX `/dev/ota/status`, `/dev/ota/ctl`, and HTTP `:8080` (`GET /status`, `GET /health`, `POST /update`, `POST /reboot`).
 
 **Design invariant — Deterministic One-Shot Boot Verification (Zero Idle Health Daemon):** Rather than leaving a background healthcheck polling daemon resident on a real-time OS, `slot_init.sh` invokes `qguard-verify` once per boot. `qguard-verify` deterministically validates `/system` mount & Ed25519 trust anchor, `/data` read-write `fsync()`, `io-sock` IPv4 lease, native `/dev/ota/status` IPC, local HTTP `/health`, and sorted timeout-bounded drop-in hooks in `/system/etc/qguard/checks.d/` (petting the WDT via `/dev/ota/ctl` strictly on forward progress). Only when all checks pass does it write `commit` to `/dev/ota/ctl` (which persists `QGUARD_META` via `fsync()` **before** disarming `i6300esb`) and exit cleanly; any failure or hook timeout leaves the WDT armed to force automatic UEFI rollback.
 
@@ -142,7 +140,7 @@ All partitions are 1 MiB aligned on a standard GPT disk (512-byte sectors) with 
 
 ## 5. Hardware Watchdog & Platform Engineering Notes
 
-1. **Early-Boot Arming:** `BOOTX64.EFI` arms the Intel `i6300esb` PCI watchdog (`VID=0x8086, DID=0x25AB`) **before** calling `LoadImage`/`StartImage` on every `TRIAL` boot. Even a dead-on-arrival IFS or early kernel hang triggers a hardware reset and rollback.
+1. **Early-Boot Arming (Fail-Closed):** `BOOTX64.EFI` arms the Intel `i6300esb` PCI watchdog (`VID=0x8086, DID=0x25AB`) **before** calling `LoadImage`/`StartImage` on every `TRIAL` boot. If arming fails or the hardware watchdog is absent on a `TRIAL` boot, `BOOTX64.EFI` fails closed and immediately rolls back to `active_slot` rather than booting an unguarded candidate. Even a dead-on-arrival IFS or early kernel hang triggers a hardware reset and rollback.
 2. **Hardware Reset Attribution:** On boot, `BOOTX64.EFI` inspects `ESB_RELOAD_REG` (`0x0C`) bits 9/12 (`previous_reboot_flag`), clears the latch, and sets `QGUARD_LBF_WDT_RESET_SEEN` in `QGUARD_META` so QNX telemetry records hardware-watchdog rollbacks explicitly.
 3. **Key Low-Level Platform Mechanics:**
    - **QNX UEFI Fixed `ImageBase`:** `mkifsf_uefi` outputs `IMAGE_FILE_RELOCS_STRIPPED` PE32+ executables at the `[image=...]` address. `[image=64m]` (`0x4000000`) avoids collisions with OVMF low-memory allocations.
@@ -169,7 +167,7 @@ All partitions are 1 MiB aligned on a standard GPT disk (512-byte sectors) with 
 
 ## 7. Build Environment & Docker Strategy
 
-- **Mandatory Containerized Toolchain:** All builds and QEMU verification tests run **exclusively** inside the version-pinned **`Dockerfile`** (Ubuntu 24.04 with `clang`, `lld`, `mtools`, `dosfstools`, `parted`, `openssl`, `python3`, `qemu-system-x86`, `ovmf`). Running `make` on the host transparently dispatches into Docker via `tools/docker-dev.sh`, eliminating distro-specific toolchain and OVMF path drift across Linux and WSL2.
+- **Mandatory Containerized Toolchain:** All builds, Mission Control UI bundling, and QEMU verification tests run **exclusively** inside the version-pinned **`Dockerfile`** (Ubuntu 24.04 with `clang`, `lld`, `mtools`, `dosfstools`, `parted`, `openssl`, `python3`, `nodejs`/`npm`, `qemu-system-x86`, `ovmf`). Running `make` on the host transparently dispatches into Docker via `tools/docker-dev.sh`, eliminating distro-specific toolchain and OVMF path drift across Linux and WSL2.
 - **Host vs. Target Split:** QNX SDP 8.0 (`qcc`, `mkifs`, `mkqnx6fsimg`) compiles all QNX target artifacts inside the container using the host's read-only SDP mount.
 - **License / EULA Compliance:** Neither `~/qnx800` nor `~/.qnx` is ever copied into a Docker image or committed to Git. `tools/docker-dev.sh` bind-mounts both `~/qnx800` (`/opt/qnx800:ro`) and `~/.qnx` (`/opt/qnx-cfg-ro:ro`) strictly read-only at runtime, copies `~/.qnx` into an ephemeral container-local `/tmp/qnx-home/.qnx` so QNX license lockfiles never modify host state, maps the caller's UID/GID (zero root-owned artifacts), and passes `/dev/kvm` automatically when available.
 - **Zero-Root QEMU:** Uses `-netdev user,hostfwd=...` — never requires `sudo`, `brctl`, `virbr0`, or host bridge configuration.

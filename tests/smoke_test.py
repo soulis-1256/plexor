@@ -13,6 +13,7 @@ Tests against real QEMU + OVMF UEFI + Intel i6300esb PCI hardware watchdog + Vir
   Test 8: Live TCP OTA of signed hanging kernel -> sysmgr_reboot -> real i6300esb WDT reset -> rollback to Slot A
   Test 9: Real mid-flash SIGKILL power-cut survival (partial IFS_B overwrite -> clean Slot A recovery)
   Test 10: Live TCP OTA of full-boot OS with failing checks.d/ hook -> qguard-verify vetoes commit -> WDT rollback to Slot A
+  Test 11: Live bidirectional A->B->A full-OS roundtrip OTA (v1.0.0 -> v2.0.0 -> v3.0.0) + monotonic epoch=2 downgrade rejection (409)
 """
 
 import hashlib
@@ -429,6 +430,18 @@ def test_5_host_guest_networking_and_dev_ota() -> None:
         code405, err405 = http_request(p, "/status", method="DELETE")
         assert code405 == 405 and err405.get("error") == "method_not_allowed", (code405, err405)
 
+        # Reject duplicate Content-Length smuggling attempt with HTTP 400
+        with socket.create_connection(("127.0.0.1", p), timeout=5.0) as s:
+            s.sendall(
+                b"POST /update HTTP/1.1\r\n"
+                b"Host: 127.0.0.1\r\n"
+                b"Content-Length: 256\r\n"
+                b"Content-Length: 256\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+            raw_smug = s.recv(4096).decode("utf-8", errors="replace")
+            assert raw_smug.startswith("HTTP/1.1 400"), raw_smug
+
         # 2. Native QNX /dev/ota/status resource manager read via serial shell
         assert proc.stdin is not None
         proc.stdin.write(b"cat /dev/ota/status\n")
@@ -788,6 +801,85 @@ def test_10_live_ota_healthcheck_fail_wdt_rollback() -> None:
         stop_qemu(proc, vars_copy)
 
 
+def test_11_live_ota_a_to_b_to_a_roundtrip() -> None:
+    print("\n=== TEST 11: Live Full-OS Bidirectional Roundtrip A->B->A (v1.0.0 -> v2.0.0 -> v3.0.0) + Epoch Escalation ===")
+    disk = os.path.join(BUILD, "test11-roundtrip.img")
+    shutil.copyfile(os.path.join(BUILD, "qguard-disk-ota.img"), disk)
+    port = alloc_free_port()
+
+    with open(os.path.join(BUILD, "update-v2.0.0.qgb"), "rb") as f:
+        v2_bundle = f.read()
+    with open(os.path.join(BUILD, "update-v3.0.0.qgb"), "rb") as f:
+        v3_bundle = f.read()
+
+    proc, vars_copy = spawn_qemu(disk, hostfwd_port=port)
+    try:
+        t0 = time.monotonic()
+        log = wait_markers(
+            proc,
+            ["[QNX-QGUARD] Booting QNX Neutrino 8.0 (v1.0.0)", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            timeout_sec=35.0,
+        )
+
+        # Hop 1: Slot A (v1.0.0, epoch=1) -> Slot B (v2.0.0, epoch=2)
+        c1, b1 = http_request(port, "/update?reboot=1", method="POST", data=v2_bundle, timeout=60.0)
+        assert c1 == 200 and b1["staged_slot"] == "B" and b1["epoch"] == 2, (c1, b1)
+        log = wait_markers(
+            proc,
+            [
+                "STATE=TRIAL -> booting Slot B",
+                "Chainloading raw GPT partition IFS_B",
+                "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v2.0.0)",
+                "COMMITTED Slot B",
+                "[QNX-SLOT-B] HEALTHY BOOT COMPLETE",
+            ],
+            timeout_sec=45.0,
+            prior_text=log,
+        )
+        cs1, s1 = http_request(port, "/status")
+        assert cs1 == 200 and s1["running_slot"] == "B" and s1["version"] == "2.0.0", s1
+        assert s1["meta"]["active_slot"] == "B" and s1["meta"]["min_epoch"] == 2, s1
+
+        # Hop 2: Slot B (v2.0.0, epoch=2) -> Slot A (v3.0.0, epoch=3)
+        c2, b2 = http_request(port, "/update?reboot=1", method="POST", data=v3_bundle, timeout=60.0)
+        assert c2 == 200 and b2["staged_slot"] == "A" and b2["version"] == "3.0.0" and b2["epoch"] == 3, (c2, b2)
+        log = wait_markers(
+            proc,
+            [
+                "STATE=TRIAL -> booting Slot A",
+                "Armed i6300esb hardware watchdog (8s) BEFORE QNX chainload",
+                "Chainloading raw GPT partition IFS_A",
+                "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v3.0.0)",
+                "GPT-resolved ROOT_A -> /dev/hd0.qnx6.4",
+                "VERSION=3.0.0",
+                "COMMITTED Slot A",
+                "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+            ],
+            timeout_sec=45.0,
+            prior_text=log,
+        )
+
+        cs2, s2 = http_request(port, "/status")
+        assert cs2 == 200 and s2["running_slot"] == "A" and s2["version"] == "3.0.0", s2
+        assert s2["meta"]["active_slot"] == "A" and s2["meta"]["state"] == "CONFIRMED", s2
+        assert s2["meta"]["min_epoch"] == 3 and s2["meta"]["slot_a_epoch"] == 3 and s2["meta"]["slot_b_epoch"] == 2, s2
+        assert s2["watchdog"]["enabled"] is False, s2
+
+        # Monotonic anti-downgrade check: previously valid v2.0.0 (epoch=2 < min_epoch=3) MUST now be rejected (409)
+        c_dg, dg_body = http_request(port, "/update", method="POST", data=v2_bundle, timeout=30.0)
+        assert c_dg == 409 and "downgrade_rejected" in dg_body.get("error", ""), (c_dg, dg_body)
+
+        # Also verify host qguard-meta dump-json matches live QNX state
+        disk_json = json.loads(subprocess.check_output([META_TOOL, "dump-json", disk], text=True))
+        assert disk_json["active_slot"] == "A" and disk_json["state"] == "CONFIRMED" and disk_json["min_epoch"] == 3, disk_json
+
+        print(f"  PASS in {time.monotonic() - t0:.1f}s! Full A->B->A roundtrip confirmed (v3.0.0, min_epoch=3, v2 rejected 409)!")
+        with open(os.path.join(BUILD, "test11.log"), "w") as f:
+            f.write(log)
+    finally:
+        stop_qemu(proc, vars_copy)
+
+
 def main() -> int:
     try:
         test_1_healthy_slot_a()
@@ -800,7 +892,8 @@ def main() -> int:
         test_8_live_ota_hanging_kernel_wdt_rollback()
         test_9_mid_flash_sigkill_power_cut_recovery()
         test_10_live_ota_healthcheck_fail_wdt_rollback()
-        print("\nALL 10 LIVE QEMU VERIFICATION TESTS PASSED!")
+        test_11_live_ota_a_to_b_to_a_roundtrip()
+        print("\nALL 11 LIVE QEMU VERIFICATION TESTS PASSED!")
         return 0
     except Exception as exc:
         print(f"\nTEST FAILED: {exc}", file=sys.stderr)

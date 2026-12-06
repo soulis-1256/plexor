@@ -161,15 +161,48 @@ static int has_expect_100_continue(const char *hdr_buf, size_t hdr_len)
     return 0;
 }
 
+static int query_param_equals(const char *query, const char *key, const char *val)
+{
+    if (!query || !key || !val) return 0;
+    size_t klen = strlen(key);
+    size_t vlen = strlen(val);
+    const char *p = query;
+    while (*p != '\0') {
+        const char *amp = strchr(p, '&');
+        size_t seg_len = amp ? (size_t)(amp - p) : strlen(p);
+        if (seg_len == klen + 1u + vlen &&
+            memcmp(p, key, klen) == 0 &&
+            p[klen] == '=' &&
+            memcmp(p + klen + 1u, val, vlen) == 0) {
+            return 1;
+        }
+        if (!amp) break;
+        p = amp + 1;
+    }
+    return 0;
+}
+
 static int parse_content_length(const char *hdr_buf, size_t hdr_len, uint64_t *out_len)
 {
     const char *p = hdr_buf;
     const char *end = hdr_buf + hdr_len;
+    int found = 0;
+    uint64_t parsed_val = 0;
+
     while (p < end) {
         const char *eol = (const char *)memchr(p, '\n', (size_t)(end - p));
         size_t line_len = eol ? (size_t)(eol - p) : (size_t)(end - p);
 
+        /* Reject Transfer-Encoding (only explicit Content-Length streaming is accepted) */
+        if (line_len >= 18u && strncasecmp(p, "Transfer-Encoding:", 18u) == 0) {
+            return -1;
+        }
+
         if (line_len > 15u && strncasecmp(p, "Content-Length:", 15u) == 0) {
+            if (found) {
+                /* Reject duplicate Content-Length headers to prevent request smuggling */
+                return -1;
+            }
             const char *v = p + 15u;
             const char *lend = p + line_len;
             while (v < lend && (*v == ' ' || *v == '\t')) v++;
@@ -188,13 +221,15 @@ static int parse_content_length(const char *hdr_buf, size_t hdr_len, uint64_t *o
             errno = 0;
             unsigned long long val = strtoull(tmp, NULL, 10);
             if (errno != 0) return -1;
-            *out_len = (uint64_t)val;
-            return 0;
+            parsed_val = (uint64_t)val;
+            found = 1;
         }
         if (!eol) break;
         p = eol + 1;
     }
-    return -1;
+    if (!found) return -1;
+    *out_len = parsed_val;
+    return 0;
 }
 
 typedef struct {
@@ -369,7 +404,7 @@ static int handle_client(int cfd, qguard_ota_ctx_t *ota_ctx)
                 return 0;
             }
 
-            int want_reboot = (query && strstr(query, "reboot=1") != NULL) ? 1 : 0;
+            int want_reboot = query_param_equals(query, "reboot", "1");
             char body[256];
             int n = snprintf(body, sizeof(body),
                 "{\"ok\":true,\"staged_slot\":\"%c\",\"version\":\"%s\","

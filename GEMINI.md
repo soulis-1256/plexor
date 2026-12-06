@@ -16,10 +16,10 @@ Read [SPEC.md](SPEC.md) and [ROADMAP.md](ROADMAP.md) before modifying code. Ever
 
 ## 3. Terminology & Claims Discipline
 - **Never use the word "unbrickable"** in technical docs, code comments, or pitches. State exact guarantees (*power-cut & crash-resilient A/B OS updates*) alongside the explicit threat model in [SPEC.md](SPEC.md#6-explicit-threat-model).
-- **Primary identity:** Standalone QNX-native A/B OS updater + freestanding UEFI slot switcher + hardware-watchdog rollback engine. Mender v3 integration is a secondary interop adapter.
+- **Primary identity:** Standalone QNX-native A/B OS updater + freestanding UEFI slot switcher + hardware-watchdog rollback engine. Fleet-manager agnostic via `/dev/ota/*` and HTTP `:8080`.
 
 ## 4. Mandatory Docker Workflow & QNX EULA Boundary
-- **Docker is mandatory** for all builds and QEMU verification (`make smoke`, `make run-hang`, `make shell`). Never introduce host-distro fallback paths or assume host package versions.
+- **Docker is mandatory** for all builds, Mission Control Console runs, and QEMU verification (`make smoke`, `make console`, `make run-ota`, `make run-hang`, `make shell`). Never introduce host-distro fallback paths or assume host package versions.
 - **Strict QNX EULA boundary:** Never copy `~/qnx800` (QNX SDP) or `~/.qnx` (license files) into Docker images, Git commits, or build artifacts. Host `~/qnx800` and `~/.qnx` must remain strictly read-only mounts (`:ro`). Never commit `.sym`, `.img`, `.efi`, or `build/` artifacts.
 
 ## 5. Hardware-in-the-Loop Verification

@@ -13,6 +13,7 @@
  */
 
 #include <errno.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +25,12 @@
 
 #include "qguard_meta.h"
 #include "qguard_wdt_hal.h"
+
+/*
+ * Serialize libpci attach/detach and two-step 0xCF8/0xCFC x86 PCI config cycles
+ * across qguardd's concurrent HTTP workers and /dev/ota resource manager thread.
+ */
+static pthread_mutex_t g_esb_lock = PTHREAD_MUTEX_INITIALIZER;
 
 struct qguard_wdt_handle {
     pci_bdf_t         bdf;
@@ -95,12 +102,18 @@ static int i6300esb_open(qguard_wdt_t **out_handle)
         return -1;
     }
 
+    pthread_mutex_lock(&g_esb_lock);
+
     if (ThreadCtl(_NTO_TCTL_IO_PRIV, 0) == -1) {
+        int saved = errno;
+        pthread_mutex_unlock(&g_esb_lock);
+        errno = saved;
         return -1;
     }
 
     pci_bdf_t bdf = pci_device_find(0, I6300ESB_PCI_VID, I6300ESB_PCI_DID, PCI_CCODE_ANY);
     if (bdf == PCI_BDF_NONE) {
+        pthread_mutex_unlock(&g_esb_lock);
         errno = ENODEV;
         return -1;
     }
@@ -108,6 +121,7 @@ static int i6300esb_open(qguard_wdt_t **out_handle)
     pci_err_t err = PCI_ERR_OK;
     pci_devhdl_t hdl = pci_device_attach(bdf, pci_attachFlags_DEFAULT, &err);
     if (!hdl) {
+        pthread_mutex_unlock(&g_esb_lock);
         errno = EIO;
         return -1;
     }
@@ -117,6 +131,7 @@ static int i6300esb_open(qguard_wdt_t **out_handle)
     err = pci_device_read_ba(hdl, &nba, ba, pci_reqType_e_UNSPECIFIED);
     if (err != PCI_ERR_OK || nba < 1) {
         pci_device_detach(hdl);
+        pthread_mutex_unlock(&g_esb_lock);
         errno = EIO;
         return -1;
     }
@@ -132,6 +147,7 @@ static int i6300esb_open(qguard_wdt_t **out_handle)
     }
     if (phys == 0 || sz == 0) {
         pci_device_detach(hdl);
+        pthread_mutex_unlock(&g_esb_lock);
         errno = ENODEV;
         return -1;
     }
@@ -139,14 +155,20 @@ static int i6300esb_open(qguard_wdt_t **out_handle)
 
     void *ptr = mmap_device_memory(NULL, sz, PROT_READ | PROT_WRITE | PROT_NOCACHE, 0, phys);
     if (ptr == MAP_FAILED) {
+        int saved = errno;
         pci_device_detach(hdl);
+        pthread_mutex_unlock(&g_esb_lock);
+        errno = saved;
         return -1;
     }
 
     qguard_wdt_t *w = (qguard_wdt_t *)calloc(1, sizeof(*w));
     if (!w) {
+        int saved = errno;
         munmap_device_memory(ptr, sz);
         pci_device_detach(hdl);
+        pthread_mutex_unlock(&g_esb_lock);
+        errno = saved;
         return -1;
     }
 
@@ -245,6 +267,7 @@ static void i6300esb_close(qguard_wdt_t *w)
         pci_device_detach(w->hdl);
     }
     free(w);
+    pthread_mutex_unlock(&g_esb_lock);
 }
 
 const qguard_wdt_ops_t qguard_wdt_i6300esb_ops = {

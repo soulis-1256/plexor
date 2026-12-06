@@ -622,8 +622,9 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     }
 
     /* Ping-pong metadata commit: write ONLY to the older/inactive copy */
+    int last_active_copy = active_copy;
     if (dirty && meta_bio) {
-        int write_copy = (active_copy == 0) ? 1 : 0;
+        int write_copy = (last_active_copy == 0) ? 1 : 0;
         meta.seq++;
         meta.crc32 = qguard_meta_compute_crc(&meta);
         EFI_STATUS wst = meta_write_copy(meta_bio, write_copy, &meta, io_buf);
@@ -632,9 +633,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         puts_ascii(" seq=");
         put_u64(meta.seq);
         puts_ascii(EFI_ERROR(wst) ? " FAILED\n" : " OK\n");
+        if (!EFI_ERROR(wst)) {
+            last_active_copy = write_copy;
+        }
     }
-
-    bs->FreePool(io_buf);
 
     /* 5. Arm hardware watchdog BEFORE loading/starting QNX on trial boots */
     if (arm_watchdog) {
@@ -642,10 +644,28 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             puts_ascii("[QGUARD-UEFI] Armed i6300esb hardware watchdog (");
             put_u64(meta.wdt_timeout_sec);
             puts_ascii("s) BEFORE QNX chainload\n");
+        } else if (meta.state == QGUARD_STATE_TRIAL) {
+            /* Fail closed: never boot an unguarded TRIAL candidate without an armed WDT */
+            puts_ascii("[QGUARD-UEFI] ERROR: Failed to arm i6300esb watchdog -> aborting TRIAL, rolling back!\n");
+            meta.state = QGUARD_STATE_ROLLBACK;
+            meta.tries_left = 0;
+            meta.rollback_count++;
+            meta.last_boot_flags = QGUARD_LBF_ROLLBACK_EVENT;
+            target_slot = meta.active_slot;
+            arm_watchdog = 0;
+            if (meta_bio) {
+                int rb_copy = (last_active_copy == 0) ? 1 : 0;
+                meta.seq++;
+                meta.crc32 = qguard_meta_compute_crc(&meta);
+                (void)meta_write_copy(meta_bio, rb_copy, &meta, io_buf);
+            }
         } else {
-            puts_ascii("[QGUARD-UEFI] ERROR: Failed to arm i6300esb watchdog!\n");
+            puts_ascii("[QGUARD-UEFI] WARNING: Failed to arm i6300esb watchdog on confirmed boot\n");
+            arm_watchdog = 0;
         }
     }
+
+    bs->FreePool(io_buf);
 
     /* 6. Locate raw GPT partition IFS_A or IFS_B and load QNX UEFI IFS directly */
     static const uint8_t ifs_a_guid[16] = QGUARD_IFS_A_PART_GUID_BYTES;

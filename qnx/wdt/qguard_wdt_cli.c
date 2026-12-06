@@ -231,8 +231,28 @@ int main(int argc, char **argv)
             close(fd);
             return 1;
         }
-        uint8_t tries = (argc >= 4) ? (uint8_t)atoi(argv[3]) : QGUARD_DEFAULT_TRIES;
-        uint32_t wdt = (argc >= 5) ? (uint32_t)atoi(argv[4]) : 0u;
+        uint8_t tries = QGUARD_DEFAULT_TRIES;
+        if (argc >= 4) {
+            char *endp = NULL;
+            unsigned long v = strtoul(argv[3], &endp, 10);
+            if (!endp || *endp != '\0' || v == 0 || v > 255u) {
+                fprintf(stderr, "[qguard-wdt] Invalid tries count: %s (expected 1..255)\n", argv[3]);
+                close(fd);
+                return 1;
+            }
+            tries = (uint8_t)v;
+        }
+        uint32_t wdt = 0u;
+        if (argc >= 5) {
+            char *endp = NULL;
+            unsigned long v = strtoul(argv[4], &endp, 10);
+            if (!endp || *endp != '\0' || v > QGUARD_MAX_WDT_SEC) {
+                fprintf(stderr, "[qguard-wdt] Invalid wdt timeout: %s\n", argv[4]);
+                close(fd);
+                return 1;
+            }
+            wdt = (uint32_t)v;
+        }
 
         qguard_meta_t out;
         int written_copy = -1;

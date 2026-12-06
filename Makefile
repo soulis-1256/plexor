@@ -20,14 +20,19 @@ AGENT_HDRS   := qnx/agent/qguard_ota.h qnx/agent/qguard_status.h qnx/agent/qguar
 VERIFY_SRCS  := qnx/verify/qguard_verify.c
 
 .PHONY: all clean image shell uefi tools dev-keys qnx-wdt qnx-agent qnx-verify ifs bundles \
-        disk-hang disk-good disk-ota run-hang run-good run-ota smoke
+        disk-hang disk-good disk-ota run-hang run-good run-ota console-ui console smoke
+
+CONSOLE_PORT ?= 3000
 
 ifneq ($(QGUARD_IN_DOCKER),1)
 
 # --- Host-side entrypoints (automatically dispatched into Docker) ---
 
-all uefi tools dev-keys qnx-wdt qnx-agent qnx-verify ifs bundles disk-hang disk-good disk-ota run-hang run-good run-ota smoke:
+all uefi tools dev-keys qnx-wdt qnx-agent qnx-verify ifs bundles disk-hang disk-good disk-ota run-hang run-good run-ota console-ui smoke:
 	@./tools/docker-dev.sh "make $@"
+
+console:
+	@QGUARD_DOCKER_PORTS="$(CONSOLE_PORT):$(CONSOLE_PORT)" ./tools/docker-dev.sh "make console CONSOLE_PORT=$(CONSOLE_PORT)"
 
 image:
 	docker build -t $(DOCKER_IMAGE) .
@@ -98,14 +103,17 @@ $(BUILD)/qguard-verify: $(VERIFY_SRCS) | $(BUILD)
 	qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 \
 	    $(VERIFY_SRCS) -lsocket -o $@
 
-# 4. Slot-agnostic QNX 8.0 UEFI IFS images (v1.0.0 baseline, v2.0.0 release, fault hang)
-ifs: $(BUILD)/OS_V1.EFI $(BUILD)/OS_V2.EFI $(BUILD)/SLOT_B_HANG.EFI
+# 4. Slot-agnostic QNX 8.0 UEFI IFS images (v1.0.0 baseline, v2.0.0, v3.0.0, fault hang)
+ifs: $(BUILD)/OS_V1.EFI $(BUILD)/OS_V2.EFI $(BUILD)/OS_V3.EFI $(BUILD)/SLOT_B_HANG.EFI
 
 $(BUILD)/os_v1.build: images/slot_healthy.build.in | $(BUILD)
 	sed -e 's/@VERSION@/1.0.0/g' images/slot_healthy.build.in > $@
 
 $(BUILD)/os_v2.build: images/slot_healthy.build.in | $(BUILD)
 	sed -e 's/@VERSION@/2.0.0/g' images/slot_healthy.build.in > $@
+
+$(BUILD)/os_v3.build: images/slot_healthy.build.in | $(BUILD)
+	sed -e 's/@VERSION@/3.0.0/g' images/slot_healthy.build.in > $@
 
 $(BUILD)/OS_V1.EFI: $(BUILD)/os_v1.build images/slot_init.sh $(BUILD)/qguard-wdt | $(BUILD)
 	source $(QNX_ENV) && mkifs -v $(BUILD)/os_v1.build $@ > $(BUILD)/os_v1.mkifs.log 2>&1
@@ -114,6 +122,10 @@ $(BUILD)/OS_V1.EFI: $(BUILD)/os_v1.build images/slot_init.sh $(BUILD)/qguard-wdt
 $(BUILD)/OS_V2.EFI: $(BUILD)/os_v2.build images/slot_init.sh $(BUILD)/qguard-wdt | $(BUILD)
 	source $(QNX_ENV) && mkifs -v $(BUILD)/os_v2.build $@ > $(BUILD)/os_v2.mkifs.log 2>&1
 	@mv -f procnto-smp-instr.sym $(BUILD)/procnto-v2.sym 2>/dev/null || true
+
+$(BUILD)/OS_V3.EFI: $(BUILD)/os_v3.build images/slot_init.sh $(BUILD)/qguard-wdt | $(BUILD)
+	source $(QNX_ENV) && mkifs -v $(BUILD)/os_v3.build $@ > $(BUILD)/os_v3.mkifs.log 2>&1
+	@mv -f procnto-smp-instr.sym $(BUILD)/procnto-v3.sym 2>/dev/null || true
 
 $(BUILD)/SLOT_B_HANG.EFI: images/slot_hang.build | $(BUILD)
 	source $(QNX_ENV) && mkifs -v images/slot_hang.build $@ > $(BUILD)/slot_b_hang.mkifs.log 2>&1
@@ -136,6 +148,10 @@ $(BUILD)/root_v2.build: images/system.build.in | $(BUILD)
 	sed -e 's/@VERSION@/2.0.0/g' -e 's/@BUILD@/candidate-release/g' \
 	    images/system.build.in > $@
 
+$(BUILD)/root_v3.build: images/system.build.in | $(BUILD)
+	sed -e 's/@VERSION@/3.0.0/g' -e 's/@BUILD@/roundtrip-release/g' \
+	    images/system.build.in > $@
+
 $(BUILD)/root_v2_badcheck.build: images/system.build.in | $(BUILD)
 	sed -e 's/@VERSION@/2.0.0-badcheck/g' -e 's/@BUILD@/fault-selftest-fail/g' \
 	    images/system.build.in > $@
@@ -149,6 +165,10 @@ $(BUILD)/root_v2.img: $(BUILD)/root_v2.build images/dhcpcd_hook.sh images/check_
                       $(BUILD)/qguardd $(BUILD)/qguard-verify $(BUILD)/dev-keys/pub.pem | $(BUILD)
 	source $(QNX_ENV) && mkqnx6fsimg -n $(BUILD)/root_v2.build $@
 
+$(BUILD)/root_v3.img: $(BUILD)/root_v3.build images/dhcpcd_hook.sh images/check_core_devs.sh \
+                      $(BUILD)/qguardd $(BUILD)/qguard-verify $(BUILD)/dev-keys/pub.pem | $(BUILD)
+	source $(QNX_ENV) && mkqnx6fsimg -n $(BUILD)/root_v3.build $@
+
 $(BUILD)/root_v2_badcheck.img: $(BUILD)/root_v2_badcheck.build images/dhcpcd_hook.sh \
                                images/check_core_devs.sh images/check_fail_selftest.sh \
                                $(BUILD)/qguardd $(BUILD)/qguard-verify $(BUILD)/dev-keys/pub.pem | $(BUILD)
@@ -158,7 +178,7 @@ $(BUILD)/data.img: images/data.build | $(BUILD)
 	source $(QNX_ENV) && mkqnx6fsimg -n images/data.build $@
 
 # 7. Signed full-OS .qgb update bundles (Ed25519 + SHA-256)
-bundles: $(BUILD)/update-v2.0.0.qgb $(BUILD)/update-v2-hang.qgb \
+bundles: $(BUILD)/update-v2.0.0.qgb $(BUILD)/update-v3.0.0.qgb $(BUILD)/update-v2-hang.qgb \
          $(BUILD)/update-v2-badcheck.qgb $(BUILD)/update-v1-downgrade.qgb
 
 $(BUILD)/update-v2.0.0.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/OS_V2.EFI $(BUILD)/root_v2.img
@@ -167,15 +187,21 @@ $(BUILD)/update-v2.0.0.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $(
 	    --ifs $(BUILD)/OS_V2.EFI --root $(BUILD)/root_v2.img --out $@
 	$(BUILD)/qguard-bundle verify --pub $(BUILD)/dev-keys/pub.pem $@
 
+$(BUILD)/update-v3.0.0.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/OS_V3.EFI $(BUILD)/root_v3.img
+	$(BUILD)/qguard-bundle sign --priv $(BUILD)/dev-keys/priv.pem \
+	    --version 3.0.0 --epoch 3 --tries 1 --wdt 8 \
+	    --ifs $(BUILD)/OS_V3.EFI --root $(BUILD)/root_v3.img --out $@
+	$(BUILD)/qguard-bundle verify --pub $(BUILD)/dev-keys/pub.pem $@
+
 $(BUILD)/update-v2-hang.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/SLOT_B_HANG.EFI
 	$(BUILD)/qguard-bundle sign --priv $(BUILD)/dev-keys/priv.pem \
-	    --version 2.0.0-hang --epoch 2 --tries 1 --wdt 6 \
+	    --version 2.0.0-hang --epoch 3 --tries 1 --wdt 6 \
 	    --ifs $(BUILD)/SLOT_B_HANG.EFI --out $@
 	$(BUILD)/qguard-bundle verify --pub $(BUILD)/dev-keys/pub.pem $@
 
 $(BUILD)/update-v2-badcheck.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/OS_V2.EFI $(BUILD)/root_v2_badcheck.img
 	$(BUILD)/qguard-bundle sign --priv $(BUILD)/dev-keys/priv.pem \
-	    --version 2.0.0-badcheck --epoch 2 --tries 1 --wdt 8 \
+	    --version 2.0.0-badcheck --epoch 3 --tries 1 --wdt 8 \
 	    --ifs $(BUILD)/OS_V2.EFI --root $(BUILD)/root_v2_badcheck.img --out $@
 	$(BUILD)/qguard-bundle verify --pub $(BUILD)/dev-keys/pub.pem $@
 
@@ -232,6 +258,18 @@ run-good: disk-good
 
 run-ota: disk-ota bundles
 	./tools/run_qemu.sh $(BUILD)/qguard-disk-ota.img
+
+# 9. SolidJS Mission Control Web Console
+CONSOLE_UI_SRCS := $(shell find host/console/src host/console/index.html host/console/package.json host/console/package-lock.json host/console/vite.config.ts host/console/tsconfig.json 2>/dev/null)
+host/console/node_modules/.installed: host/console/package.json $(wildcard host/console/package-lock.json)
+	cd host/console && ( [ -f package-lock.json ] && npm ci --no-audit --no-fund || npm install --no-audit --no-fund ) && touch node_modules/.installed
+
+console-ui: $(BUILD)/console-dist/index.html
+$(BUILD)/console-dist/index.html: host/console/node_modules/.installed $(CONSOLE_UI_SRCS) | $(BUILD)
+	cd host/console && npm run typecheck && npm run build
+
+console: disk-ota bundles tools console-ui
+	python3 host/console/server.py --host 0.0.0.0 --port $(CONSOLE_PORT)
 
 smoke: disk-hang disk-good disk-ota bundles
 	python3 tests/smoke_test.py

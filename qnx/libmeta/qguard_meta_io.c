@@ -219,12 +219,13 @@ int qguard_meta_io_stage_trial(
         return -1;
     }
 
-    qguard_meta_t next = pair.current;
     if (pair.active_copy < 0) {
-        memset(&next, 0, sizeof(next));
-        next.active_slot = (target_slot == QGUARD_SLOT_A) ? QGUARD_SLOT_B : QGUARD_SLOT_A;
-        next.wdt_timeout_sec = QGUARD_DEFAULT_WDT_SEC;
+        /* Fail closed: never synthesize slot metadata when both ping-pong copies are corrupt */
+        errno = EBADMSG;
+        return -1;
     }
+
+    qguard_meta_t next = pair.current;
 
     if (wdt_sec >= QGUARD_MIN_WDT_SEC && wdt_sec <= QGUARD_MAX_WDT_SEC) {
         next.wdt_timeout_sec = wdt_sec;
@@ -274,8 +275,13 @@ int qguard_meta_io_commit(
         return -1;
     }
 
-    if (pair.active_copy >= 0 &&
-        pair.current.state == QGUARD_STATE_CONFIRMED &&
+    if (pair.active_copy < 0) {
+        /* Fail closed: never synthesize slot metadata when both ping-pong copies are corrupt */
+        errno = EBADMSG;
+        return -1;
+    }
+
+    if (pair.current.state == QGUARD_STATE_CONFIRMED &&
         pair.current.active_slot == target_slot) {
         if (out_committed) *out_committed = pair.current;
         if (out_written_copy) *out_written_copy = pair.active_copy;
@@ -284,10 +290,6 @@ int qguard_meta_io_commit(
     }
 
     qguard_meta_t next = pair.current;
-    if (pair.active_copy < 0) {
-        memset(&next, 0, sizeof(next));
-        next.wdt_timeout_sec = QGUARD_DEFAULT_WDT_SEC;
-    }
 
     next.active_slot = target_slot;
     next.pending_slot = target_slot;

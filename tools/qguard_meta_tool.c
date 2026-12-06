@@ -39,16 +39,62 @@ static void print_copy(int idx, int valid, const qguard_meta_t *m)
            m->rollback_count, m->last_boot_flags, m->crc32);
 }
 
+static void print_json(uint64_t base_off, const qguard_meta_pair_t *pair)
+{
+    const qguard_meta_t *cur = &pair->current;
+    printf("{\"meta_lba\":%llu,\"active_copy\":%d,"
+           "\"seq\":%llu,\"active_slot\":\"%c\",\"pending_slot\":\"%c\","
+           "\"state\":\"%s\",\"tries_left\":%u,\"wdt_timeout_sec\":%u,"
+           "\"rollback_count\":%u,\"last_boot_flags\":%u,"
+           "\"min_epoch\":%u,\"slot_a_epoch\":%u,\"slot_b_epoch\":%u,"
+           "\"slot_a_ifs_size\":%u,\"slot_b_ifs_size\":%u,\"copies\":[",
+           (unsigned long long)(base_off / QGUARD_SECTOR_SIZE),
+           pair->active_copy,
+           (unsigned long long)cur->seq,
+           qguard_slot_char(cur->active_slot),
+           qguard_slot_char(cur->pending_slot),
+           qguard_state_name(cur->state),
+           (unsigned)cur->tries_left,
+           (unsigned)cur->wdt_timeout_sec,
+           (unsigned)cur->rollback_count,
+           (unsigned)cur->last_boot_flags,
+           (unsigned)cur->min_epoch,
+           (unsigned)cur->slot_a_epoch,
+           (unsigned)cur->slot_b_epoch,
+           (unsigned)cur->slot_a_ifs_size,
+           (unsigned)cur->slot_b_ifs_size);
+    for (int i = 0; i < 2; i++) {
+        const qguard_meta_t *c = &pair->copy[i];
+        printf("%s{\"index\":%d,\"valid\":%s,\"seq\":%llu,"
+               "\"active_slot\":\"%c\",\"pending_slot\":\"%c\","
+               "\"state\":\"%s\",\"tries_left\":%u,\"rollback_count\":%u,"
+               "\"min_epoch\":%u,\"crc32\":%u}",
+               (i == 1) ? "," : "",
+               i,
+               pair->valid[i] ? "true" : "false",
+               (unsigned long long)c->seq,
+               qguard_slot_char(c->active_slot),
+               qguard_slot_char(c->pending_slot),
+               qguard_state_name(c->state),
+               (unsigned)c->tries_left,
+               (unsigned)c->rollback_count,
+               (unsigned)c->min_epoch,
+               (unsigned)c->crc32);
+    }
+    printf("]}\n");
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) {
         fprintf(stderr,
             "Usage:\n"
-            "  %s init   <qguard_meta.bin> [active=A] [wdt_sec=12] [epoch=1] [ifs_a_size=0] [ifs_b_size=0]\n"
-            "  %s dump   <qguard_meta.bin|disk.img>\n"
-            "  %s trial  <qguard_meta.bin|disk.img> <slot:A|B> [tries=1] [wdt_sec=12]\n"
-            "  %s commit <qguard_meta.bin|disk.img> <slot:A|B>\n",
-            argv[0], argv[0], argv[0], argv[0]);
+            "  %s init      <qguard_meta.bin> [active=A] [wdt_sec=12] [epoch=1] [ifs_a_size=0] [ifs_b_size=0]\n"
+            "  %s dump      <qguard_meta.bin|disk.img>\n"
+            "  %s dump-json <qguard_meta.bin|disk.img>\n"
+            "  %s trial     <qguard_meta.bin|disk.img> <slot:A|B> [tries=1] [wdt_sec=12]\n"
+            "  %s commit    <qguard_meta.bin|disk.img> <slot:A|B>\n",
+            argv[0], argv[0], argv[0], argv[0], argv[0]);
         return 1;
     }
 
@@ -74,7 +120,8 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    int fd = open(path, strcmp(cmd, "dump") == 0 ? O_RDONLY : O_RDWR);
+    int ro_cmd = (strcmp(cmd, "dump") == 0 || strcmp(cmd, "dump-json") == 0);
+    int fd = open(path, ro_cmd ? O_RDONLY : O_RDWR);
     if (fd < 0) {
         perror("open");
         return 1;
@@ -87,17 +134,21 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    if (strcmp(cmd, "dump") == 0) {
+    if (strcmp(cmd, "dump") == 0 || strcmp(cmd, "dump-json") == 0) {
         qguard_meta_pair_t pair;
         if (qguard_meta_io_read(fd, base_off, &pair) != 0) {
             fprintf(stderr, "ERROR: Failed to read QGUARD_META copies: %s\n", strerror(errno));
             close(fd);
             return 1;
         }
-        printf("QGUARD_META @ offset 0x%llx (authoritative copy=%d)\n",
-               (unsigned long long)base_off, pair.active_copy);
-        print_copy(0, pair.valid[0], &pair.copy[0]);
-        print_copy(1, pair.valid[1], &pair.copy[1]);
+        if (strcmp(cmd, "dump-json") == 0) {
+            print_json(base_off, &pair);
+        } else {
+            printf("QGUARD_META @ offset 0x%llx (authoritative copy=%d)\n",
+                   (unsigned long long)base_off, pair.active_copy);
+            print_copy(0, pair.valid[0], &pair.copy[0]);
+            print_copy(1, pair.valid[1], &pair.copy[1]);
+        }
         close(fd);
         return (pair.active_copy < 0) ? 2 : 0;
     }

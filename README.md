@@ -13,7 +13,7 @@ QGuard provides the missing full-OS A/B update layer for QNX 8.0 (`x86_64` UEFI 
 - **Power-Cut-Safe Ping-Pong Metadata (`include/qguard_meta.h`)** — Dedicated raw GPT partition (`QGUARD_META`) storing dual 4 KiB blocks protected by magic header, monotonic sequence counter, and IEEE CRC32; state transitions strictly write to the older copy.
 - **Early-Boot Hardware Watchdog Rollback** — Arms QEMU's Intel `i6300esb` PCI watchdog (`8086:25AB`) in UEFI **before** chainloading QNX on trial boots; QNX userspace pets, commits, and disarms the watchdog only after health checks pass.
 - **Full-OS A/B Isolation** — Separate Slot A / Slot B QNX IFS boot images and QNX6 root filesystems (`ROOT_A` / `ROOT_B`), plus a persistent `DATA` partition preserved across updates and rollbacks.
-- **Standalone First, Mender-Compatible** — Ships as an independent QNX-native A/B engine with an optional Mender v3 Update Module adapter.
+- **Standalone & Fleet-Manager Agnostic** — Ships as a self-contained QNX-native A/B OTA engine exposing `/dev/ota/*` and HTTP `:8080`, plus a SolidJS Mission Control Console for live hardware-in-the-loop operations and fault injection.
 
 ## Prerequisites
 
@@ -30,6 +30,8 @@ Every `make` target automatically builds the container image on first run and ex
 
 ```bash
 make smoke      # Build all artifacts and run the live QEMU verification suite
+make console    # Launch the SolidJS Mission Control Web Console on http://localhost:3000
+make run-ota    # Interactive QEMU boot ready for live TCP OTA pushes (:8080)
 make run-hang   # Interactive QEMU boot (zero-root, OVMF + i6300esb; Ctrl-A X to exit)
 make run-good   # Interactive QEMU boot with healthy Slot B candidate image
 make shell      # Open an interactive shell inside the QGuard container

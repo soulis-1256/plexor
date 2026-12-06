@@ -249,6 +249,10 @@ qguard_ota_err_t qguard_ota_install_stream(
         return out->err;
     }
 
+    pthread_mutex_lock(&ctx->lock);
+    copy_str_safe(ctx->prog.last_version, sizeof(ctx->prog.last_version), hdr.version_str);
+    pthread_mutex_unlock(&ctx->lock);
+
     /* 4. Resolve inactive GPT partitions & check anti-downgrade epoch BEFORE writing */
     uint8_t target_slot = (ctx->running_slot == QGUARD_SLOT_A) ? QGUARD_SLOT_B : QGUARD_SLOT_A;
     qguard_part_role_t ifs_role  = (target_slot == QGUARD_SLOT_A) ? QGUARD_PART_IFS_A  : QGUARD_PART_IFS_B;
@@ -288,6 +292,15 @@ qguard_ota_err_t qguard_ota_install_stream(
         ota_finish_state(ctx, "rejected_payload_too_large", hdr.version_str);
         out->err = QGUARD_OTA_ERR_BAD_HEADER;
         copy_str_safe(out->detail, sizeof(out->detail), "payload_exceeds_partition");
+        return out->err;
+    }
+
+    /* Never overwrite the last confirmed fallback slot (e.g. while running an unconfirmed TRIAL boot) */
+    if (target_slot == pair.current.active_slot) {
+        close(disk_fd);
+        ota_finish_state(ctx, "rejected_active_slot_protected", hdr.version_str);
+        out->err = QGUARD_OTA_ERR_BUSY;
+        copy_str_safe(out->detail, sizeof(out->detail), "cannot_overwrite_active_slot");
         return out->err;
     }
 

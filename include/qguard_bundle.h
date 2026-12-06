@@ -73,12 +73,20 @@ static inline int qguard_bundle_hdr_validate_basic(const qguard_bundle_hdr_t *h)
         return 0;
     }
 
-    /* Require NUL-terminated version string within fixed field */
+    /* Require non-empty, NUL-terminated, JSON-safe ASCII version token ([A-Za-z0-9._+-]) */
     int has_nul = 0;
     for (size_t i = 0; i < QGUARD_BUNDLE_VERSION_MAX; i++) {
-        if (h->version_str[i] == '\0') {
+        unsigned char ch = (unsigned char)h->version_str[i];
+        if (ch == '\0') {
             has_nul = 1;
             break;
+        }
+        int ok_char = ((ch >= 'a' && ch <= 'z') ||
+                       (ch >= 'A' && ch <= 'Z') ||
+                       (ch >= '0' && ch <= '9') ||
+                       ch == '.' || ch == '-' || ch == '_' || ch == '+');
+        if (!ok_char) {
+            return 0;
         }
     }
     if (!has_nul || h->version_str[0] == '\0') return 0;

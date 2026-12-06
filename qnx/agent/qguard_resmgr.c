@@ -294,5 +294,6 @@ void qguard_resmgr_stop(qguard_resmgr_t *rm)
     if (rm->dpp) {
         (void)dispatch_destroy(rm->dpp);
     }
+    g_resmgr_ota_ctx = NULL;
     free(rm);
 }

@@ -200,7 +200,8 @@ int qguard_status_format_json(char *out_json, size_t out_cap, qguard_ota_ctx_t *
         jw_appendf(&jw,
             "%s{\"index\":%d,\"valid\":%s,\"seq\":%llu,"
             "\"active_slot\":\"%c\",\"pending_slot\":\"%c\","
-            "\"state\":\"%s\",\"crc32\":%u}",
+            "\"state\":\"%s\",\"tries_left\":%u,\"rollback_count\":%u,"
+            "\"min_epoch\":%u,\"crc32\":%u}",
             (i == 1) ? "," : "",
             i,
             pair.valid[i] ? "true" : "false",
@@ -208,6 +209,9 @@ int qguard_status_format_json(char *out_json, size_t out_cap, qguard_ota_ctx_t *
             qguard_slot_char(c->active_slot),
             qguard_slot_char(c->pending_slot),
             qguard_state_name(c->state),
+            (unsigned)c->tries_left,
+            (unsigned)c->rollback_count,
+            (unsigned)c->min_epoch,
             (unsigned)c->crc32);
     }
     jw_appendf(&jw, "]}");
