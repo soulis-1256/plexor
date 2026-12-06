@@ -1,0 +1,1207 @@
+#!/usr/bin/env python3
+"""
+QGuard Mission Control Backend Server (stdlib Python 3)
+
+Serves the compiled SolidJS Mission Control UI (build/console-dist/) and manages
+a live QEMU Q35 + OVMF + Intel i6300esb + VirtIO QNX 8.0 target VM over zero-root
+user-mode networking with real-time SSE telemetry and fault injection.
+"""
+
+from __future__ import annotations
+
+import argparse
+import atexit
+from datetime import datetime
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+import os
+import queue
+import re
+import select
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+BUILD = os.path.join(ROOT, "build")
+DIST_DIR = os.path.join(BUILD, "console-dist")
+META_TOOL = os.path.join(BUILD, "qguard-meta")
+BASE_DISK = os.path.join(BUILD, "qguard-disk-ota.img")
+WORK_DISK = os.path.join(BUILD, "console-work.img")
+WORK_VARS = WORK_DISK + ".ovmf_vars.fd"
+
+OVMF_CODE = os.environ.get("OVMF_CODE", "/usr/share/OVMF/OVMF_CODE_4M.fd")
+OVMF_VARS_SRC = os.environ.get("OVMF_VARS_SRC", "/usr/share/OVMF/OVMF_VARS_4M.fd")
+
+# Strip ANSI CSI/OSC escape sequences emitted by OVMF firmware over serial
+ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07|[PX^_].*?\x1b\\|[@-Z\\-_])")
+WDT_ARM_RE = re.compile(r"Armed i6300esb hardware watchdog \((\d+)s\)")
+BOOT_SLOT_RE = re.compile(r"STATE=(TRIAL|CONFIRMED|ROLLBACK) -> booting Slot ([AB])")
+ROLLBACK_SLOT_RE = re.compile(r"AUTOMATIC ROLLBACK TO SLOT ([AB])")
+VERIFY_CHECK_RE = re.compile(r"\[qguard-verify\] CHECK (.+?): (PASS|FAIL)")
+
+BUNDLE_SPECS = [
+    {
+        "id": "v2.0.0",
+        "filename": "update-v2.0.0.qgb",
+        "label": "QNX 8.0 Candidate Release",
+        "description": "Full-OS signed IFS + ROOT upgrade (v2.0.0). Advances monotonic floor to epoch 2 on commit.",
+        "category": "release",
+    },
+    {
+        "id": "v3.0.0",
+        "filename": "update-v3.0.0.qgb",
+        "label": "QNX 8.0 Roundtrip Release",
+        "description": "Full-OS signed IFS + ROOT upgrade (v3.0.0) proving bidirectional B -> A symmetry and epoch 3 escalation.",
+        "category": "release",
+    },
+    {
+        "id": "v1-downgrade",
+        "filename": "update-v1-downgrade.qgb",
+        "label": "QNX 8.0 Baseline / Downgrade Test",
+        "description": "Validly Ed25519-signed epoch 1 image. Rejected with HTTP 409 once min_epoch advances to 2+.",
+        "category": "release",
+    },
+    {
+        "id": "v2-hang",
+        "filename": "update-v2-hang.qgb",
+        "label": "Signed Hanging Kernel",
+        "description": "Validly signed QNX IFS that freezes in early boot so i6300esb forces hardware reset & rollback.",
+        "category": "fault",
+    },
+    {
+        "id": "v2-badcheck",
+        "filename": "update-v2-badcheck.qgb",
+        "label": "Failing checks.d Verification Hook",
+        "description": "Full bootable QNX OS whose 50-app-selftest hook fails, causing qguard-verify to veto commit.",
+        "category": "fault",
+    },
+]
+
+
+def now_hms() -> str:
+    return datetime.now().strftime("%H:%M:%S")
+
+
+def alloc_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def classify_serial_line(text: str) -> str:
+    upper = text.upper()
+    if text.startswith("[CONSOLE]"):
+        return "console"
+    if (
+        "AUTOMATIC ROLLBACK" in upper
+        or "STATE=ROLLBACK" in upper
+        or "WDT RESET" in upper
+        or ": FAIL" in upper
+        or "FAILED" in upper
+        or "ERROR:" in upper
+        or "HANG" in upper
+        or "SIGKILL" in upper
+    ):
+        return "fault"
+    if "[QGUARD-UEFI]" in text:
+        return "uefi"
+    if "[qguard-verify]" in text or "[qguardd]" in text or "[qguard-wdt]" in text:
+        return "verify"
+    if "[QNX-" in text:
+        return "qnx"
+    return "plain"
+
+
+def parse_bundle_header(path: str) -> dict[str, Any] | None:
+    if not os.path.isfile(path):
+        return None
+    try:
+        file_size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            raw = f.read(256)
+        if len(raw) != 256:
+            return None
+        magic, fmt_ver, _flags, epoch, wdt_sec, tries = struct.unpack_from("<IHHIIB", raw, 0)
+        if magic != 0x42444751 or fmt_ver != 1:
+            return None
+        version = raw[20:52].split(b"\x00", 1)[0].decode("ascii", errors="replace")
+        ifs_size, root_size = struct.unpack_from("<II", raw, 52)
+        ifs_sha = raw[60:92].hex()
+        return {
+            "version": version,
+            "epoch": epoch,
+            "tries": tries,
+            "wdt_sec": wdt_sec,
+            "ifs_size": ifs_size,
+            "root_size": root_size,
+            "total_size": file_size,
+            "ifs_sha256": ifs_sha,
+        }
+    except OSError:
+        return None
+
+
+def inspect_disk_meta(disk_path: str) -> dict[str, Any] | None:
+    if not os.path.isfile(disk_path) or not os.path.isfile(META_TOOL):
+        return None
+    try:
+        out = subprocess.check_output([META_TOOL, "dump-json", disk_path], text=True, timeout=5.0)
+        return json.loads(out)
+    except Exception:
+        return None
+
+
+def target_http_get(port: int, path: str, timeout: float = 1.5) -> tuple[int, dict[str, Any]]:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request("GET", path, headers={"Connection": "close"})
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8", errors="replace")
+        return resp.status, json.loads(body)
+    finally:
+        conn.close()
+
+
+class MissionControlController:
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._serial_thread: threading.Thread | None = None
+        self._vm_state: str = "off"  # off | booting | running | power_cut
+        self._vm_port: int | None = None
+        self._boot_count = 0
+        self._power_cut_count = 0
+        self._last_transition_ts: str | None = None
+        self._agent_reachable = False
+
+        self._target_status: dict[str, Any] | None = None
+        self._disk_meta: dict[str, Any] | None = None
+
+        self._transfer: dict[str, Any] = {
+            "active": False,
+            "label": "",
+            "bundle_id": "",
+            "target_slot": "",
+            "phase": "idle",
+            "bytes_sent": 0,
+            "bytes_written": 0,
+            "total_bytes": 0,
+            "ifs_size": 0,
+            "root_size": 0,
+            "cut_power_at_mb": None,
+            "last_http_status": None,
+            "last_message": "",
+        }
+
+        self._boot_pipeline: dict[str, Any] = self._fresh_boot_pipeline("idle")
+        self._disk_stain: dict[str, Any] = {
+            "slot": None,
+            "bytes_written": 0,
+            "total_bytes": 0,
+            "ifs_size": 0,
+            "root_size": 0,
+            "ts": None,
+        }
+
+        self._serial_seq = 0
+        self._serial_buf: list[dict[str, Any]] = []
+        self._event_seq = 0
+        self._events: list[dict[str, Any]] = []
+
+        self._sse_lock = threading.Lock()
+        self._sse_clients: set[queue.Queue[tuple[str, str]]] = set()
+
+        self._stop_flag = threading.Event()
+        self._ensure_working_disk(reset=False)
+        self._refresh_disk_meta()
+
+        self._poll_thread = threading.Thread(target=self._poll_loop, daemon=True)
+        self._poll_thread.start()
+
+    @staticmethod
+    def _fresh_boot_pipeline(stage: str = "idle") -> dict[str, Any]:
+        return {
+            "stage": stage,
+            "booting_slot": None,
+            "boot_mode": None,
+            "wdt_armed": False,
+            "wdt_window_sec": 0,
+            "wdt_armed_at_ms": None,
+            "wdt_reset_seen": False,
+            "rollback_triggered": False,
+            "checks": [],
+        }
+
+    def _ensure_working_disk(self, reset: bool = False) -> None:
+        if not os.path.isfile(BASE_DISK):
+            raise FileNotFoundError(f"Base OTA disk not found: {BASE_DISK} (run 'make disk-ota')")
+        if reset or not os.path.isfile(WORK_DISK):
+            shutil.copyfile(BASE_DISK, WORK_DISK)
+        if reset or not os.path.isfile(WORK_VARS):
+            shutil.copyfile(OVMF_VARS_SRC, WORK_VARS)
+
+    def _refresh_disk_meta(self) -> None:
+        meta = inspect_disk_meta(WORK_DISK)
+        with self._lock:
+            self._disk_meta = meta
+
+    def _record_event(self, level: str, title: str, detail: str) -> None:
+        with self._lock:
+            self._event_seq += 1
+            ev = {
+                "id": self._event_seq,
+                "ts": now_hms(),
+                "level": level,
+                "title": title,
+                "detail": detail,
+            }
+            self._events.insert(0, ev)
+            if len(self._events) > 80:
+                self._events = self._events[:80]
+
+    def _append_serial(self, text: str) -> dict[str, Any]:
+        cleaned = ANSI_RE.sub("", text).replace("\r", "")
+        with self._lock:
+            self._serial_seq += 1
+            entry = {
+                "id": self._serial_seq,
+                "ts": now_hms(),
+                "tag": classify_serial_line(cleaned),
+                "text": cleaned,
+            }
+            self._serial_buf.append(entry)
+            if len(self._serial_buf) > 1500:
+                self._serial_buf = self._serial_buf[-1500:]
+            return entry
+
+    def _broadcast(self, event_name: str, payload: Any) -> None:
+        data = json.dumps(payload, separators=(",", ":"))
+        dead: list[queue.Queue[tuple[str, str]]] = []
+        with self._sse_lock:
+            for q in self._sse_clients:
+                try:
+                    q.put_nowait((event_name, data))
+                except queue.Full:
+                    dead.append(q)
+            for q in dead:
+                self._sse_clients.discard(q)
+
+    def broadcast_state(self) -> None:
+        self._broadcast("state", self.snapshot())
+
+    def subscribe_sse(self) -> tuple[queue.Queue[tuple[str, str]], dict[str, Any], list[dict[str, Any]]]:
+        q: queue.Queue[tuple[str, str]] = queue.Queue(maxsize=256)
+        with self._lock:
+            snap = self.snapshot()
+            serial_history = list(self._serial_buf[-500:])
+        with self._sse_lock:
+            self._sse_clients.add(q)
+        return q, snap, serial_history
+
+    def unsubscribe_sse(self, q: queue.Queue[tuple[str, str]]) -> None:
+        with self._sse_lock:
+            self._sse_clients.discard(q)
+
+    def _list_bundles(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for spec in BUNDLE_SPECS:
+            path = os.path.join(BUILD, spec["filename"])
+            hdr = parse_bundle_header(path)
+            item = {
+                "id": spec["id"],
+                "filename": spec["filename"],
+                "label": spec["label"],
+                "description": spec["description"],
+                "category": spec["category"],
+                "version": hdr["version"] if hdr else "missing",
+                "epoch": hdr["epoch"] if hdr else 0,
+                "tries": hdr["tries"] if hdr else 1,
+                "wdt_sec": hdr["wdt_sec"] if hdr else 0,
+                "ifs_size": hdr["ifs_size"] if hdr else 0,
+                "root_size": hdr["root_size"] if hdr else 0,
+                "total_size": hdr["total_size"] if hdr else 0,
+                "ifs_sha256": hdr["ifs_sha256"] if hdr else "",
+                "exists": hdr is not None,
+            }
+            out.append(item)
+        return out
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            pid = self._proc.pid if (self._proc and self._proc.poll() is None) else None
+            return {
+                "vm": {
+                    "state": self._vm_state,
+                    "pid": pid,
+                    "port": self._vm_port,
+                    "disk_path": WORK_DISK,
+                    "boot_count": self._boot_count,
+                    "power_cut_count": self._power_cut_count,
+                    "last_transition_ts": self._last_transition_ts,
+                    "agent_reachable": self._agent_reachable,
+                },
+                "target": self._target_status,
+                "disk_meta": self._disk_meta,
+                "transfer": dict(self._transfer),
+                "boot_pipeline": {
+                    **self._boot_pipeline,
+                    "checks": list(self._boot_pipeline["checks"]),
+                },
+                "disk_stain": dict(self._disk_stain),
+                "bundles": self._list_bundles(),
+                "events": list(self._events[:30]),
+                "server_now_ms": int(time.time() * 1000),
+            }
+
+    def boot_vm(self) -> dict[str, Any]:
+        with self._lock:
+            if self._proc is not None and self._proc.poll() is None:
+                return {"ok": False, "error": "QEMU VM is already running"}
+            self._ensure_working_disk(reset=False)
+            shutil.copyfile(OVMF_VARS_SRC, WORK_VARS)
+            port = alloc_free_port()
+
+            cmd = [
+                "qemu-system-x86_64",
+                "-machine", "q35",
+                "-smp", "2",
+                "-m", "512M",
+                "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
+                "-drive", f"if=pflash,format=raw,file={WORK_VARS}",
+                "-drive", f"file={WORK_DISK},format=raw,if=none,id=disk0",
+                "-device", "ide-hd,drive=disk0,bus=ide.0",
+                "-netdev", f"user,id=net0,hostfwd=tcp:127.0.0.1:{port}-:8080",
+                "-device", "virtio-net-pci,netdev=net0",
+                "-object", "rng-random,filename=/dev/urandom,id=rng0",
+                "-device", "virtio-rng-pci,rng=rng0",
+                "-device", "i6300esb",
+                "-action", "watchdog=reset",
+                "-nographic",
+                "-serial", "stdio",
+                "-monitor", "none",
+            ]
+            if os.access("/dev/kvm", os.W_OK):
+                cmd[1:1] = ["-enable-kvm", "-cpu", "host"]
+            else:
+                cmd[1:1] = ["-cpu", "max"]
+
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                bufsize=0,
+            )
+            self._proc = proc
+            self._vm_port = port
+            self._vm_state = "booting"
+            self._agent_reachable = False
+            self._target_status = None
+            self._boot_pipeline = self._fresh_boot_pipeline("ovmf")
+            self._boot_count += 1
+            self._last_transition_ts = now_hms()
+
+            line = self._append_serial(
+                f"[CONSOLE] Cold-booting QEMU Q35 + OVMF + i6300esb (pid={proc.pid}, hostfwd=:{port} -> QNX :8080)"
+            )
+            self._record_event("info", "VM Boot", f"QEMU started (pid={proc.pid}, tcp :{port})")
+
+            t = threading.Thread(target=self._serial_reader, args=(proc,), daemon=True)
+            self._serial_thread = t
+            t.start()
+
+        self._broadcast("serial", {"line": line})
+        self.broadcast_state()
+        return {"ok": True, "message": f"QEMU booting on forwarded TCP port {port}"}
+
+    def power_cut(self, reason: str = "Manual power plug pull") -> dict[str, Any]:
+        with self._lock:
+            proc = self._proc
+            if proc is None or proc.poll() is not None:
+                return {"ok": False, "error": "QEMU VM is not running"}
+            pid = proc.pid
+            proc.kill()
+            try:
+                proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                pass
+            self._proc = None
+            self._vm_state = "power_cut"
+            self._agent_reachable = False
+            self._target_status = None
+            self._boot_pipeline["stage"] = "power_cut"
+            self._boot_pipeline["wdt_armed"] = False
+            self._power_cut_count += 1
+            self._last_transition_ts = now_hms()
+            line = self._append_serial(f"[CONSOLE] POWER CUT: Instant SIGKILL sent to QEMU pid={pid} ({reason})")
+            self._record_event("error", "Power Cut (SIGKILL)", f"Killed QEMU pid={pid} — {reason}")
+
+        self._refresh_disk_meta()
+        self._broadcast("serial", {"line": line})
+        self.broadcast_state()
+
+        meta = self._disk_meta or {}
+        active_slot = meta.get("active_slot", "?")
+        state_name = meta.get("state", "UNKNOWN")
+        seq = meta.get("seq", "?")
+        return {
+            "ok": True,
+            "message": (
+                f"Instant SIGKILL executed ({reason}). Raw GPT QGUARD_META intact: "
+                f"active=Slot {active_slot}, state={state_name}, seq={seq}. Click Boot VM to recover."
+            ),
+        }
+
+    def reset_disk(self) -> dict[str, Any]:
+        with self._lock:
+            if self._transfer["active"]:
+                return {"ok": False, "error": "Wait for active OTA transfer to finish (or pull power plug first)"}
+            proc = self._proc
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+            self._proc = None
+            self._vm_state = "off"
+            self._agent_reachable = False
+            self._target_status = None
+            self._boot_pipeline = self._fresh_boot_pipeline("idle")
+            self._disk_stain = {
+                "slot": None,
+                "bytes_written": 0,
+                "total_bytes": 0,
+                "ifs_size": 0,
+                "root_size": 0,
+                "ts": None,
+            }
+            self._serial_buf = []
+            self._ensure_working_disk(reset=True)
+
+        self._refresh_disk_meta()
+        self._broadcast("serial_reset", {})
+        self._record_event("info", "Disk Reset", "Restored clean v1.0.0 baseline GPT disk image")
+        return self.boot_vm()
+
+    def trigger_clean_reboot(self) -> dict[str, Any]:
+        with self._lock:
+            port = self._vm_port
+            if self._vm_state != "running" or port is None:
+                return {"ok": False, "error": "Target QNX agent is not reachable"}
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+            try:
+                conn.request("POST", "/reboot", headers={"Connection": "close"})
+                resp = conn.getresponse()
+                raw = resp.read().decode("utf-8", errors="replace")
+                body = json.loads(raw) if raw else {}
+            finally:
+                conn.close()
+        except Exception as exc:
+            return {"ok": False, "error": f"POST /reboot failed: {exc}"}
+
+        with self._lock:
+            self._vm_state = "booting"
+            self._agent_reachable = False
+            self._target_status = None
+            line = self._append_serial("[CONSOLE] Triggered clean QNX sysmgr_reboot() via POST /reboot")
+            self._record_event("info", "Clean Reboot", "POST /reboot -> HTTP 200")
+        self._broadcast("serial", {"line": line})
+        self.broadcast_state()
+        return {"ok": resp.status == 200, "http_status": resp.status, "response": body}
+
+    def push_bundle(
+        self,
+        bundle_id: str | None = None,
+        raw_bytes: bytes | None = None,
+        custom_name: str | None = None,
+        reboot: bool = True,
+        tamper: str = "none",
+        cut_power_at_mb: int | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            if self._vm_state != "running" or self._vm_port is None or not self._agent_reachable:
+                return {"ok": False, "error": "Target QNX qguardd is not reachable yet"}
+            if self._transfer["active"]:
+                return {"ok": False, "error": "An OTA transfer is already in progress"}
+
+            port = self._vm_port
+            running_slot = (self._target_status or {}).get("running_slot", "A")
+            target_slot = "B" if running_slot == "A" else "A"
+
+            if raw_bytes is not None:
+                data = bytearray(raw_bytes)
+                label = custom_name or "custom.qgb"
+                resolved_id = "custom"
+            else:
+                spec = next((s for s in BUNDLE_SPECS if s["id"] == bundle_id), None)
+                if not spec:
+                    return {"ok": False, "error": f"Unknown bundle id: {bundle_id}"}
+                path = os.path.join(BUILD, spec["filename"])
+                if not os.path.isfile(path):
+                    return {"ok": False, "error": f"Bundle file not built: {spec['filename']}"}
+                with open(path, "rb") as f:
+                    data = bytearray(f.read())
+                label = spec["label"]
+                resolved_id = spec["id"]
+
+            if tamper == "signature":
+                if len(data) < 256:
+                    return {"ok": False, "error": "Bundle too small to tamper signature"}
+                data[200] ^= 0xFF
+                label = f"{label} [Tampered Ed25519 Sig]"
+            elif tamper == "payload":
+                if len(data) < 1024:
+                    return {"ok": False, "error": "Bundle too small to tamper payload"}
+                data[512] ^= 0xFF
+                label = f"{label} [Tampered IFS Payload]"
+
+            if cut_power_at_mb is not None:
+                label = f"{label} [Power Cut @ {cut_power_at_mb} MiB]"
+
+            ifs_size = 0
+            root_size = 0
+            if len(data) >= 256:
+                magic, fmt_ver = struct.unpack_from("<IH", data, 0)
+                if magic == 0x42444751 and fmt_ver == 1:
+                    ifs_size, root_size = struct.unpack_from("<II", data, 52)
+
+            self._transfer = {
+                "active": True,
+                "label": label,
+                "bundle_id": resolved_id,
+                "target_slot": target_slot,
+                "phase": "verifying_header",
+                "bytes_sent": 0,
+                "bytes_written": 0,
+                "total_bytes": len(data),
+                "ifs_size": ifs_size,
+                "root_size": root_size,
+                "cut_power_at_mb": cut_power_at_mb,
+                "last_http_status": None,
+                "last_message": "",
+            }
+            line = self._append_serial(
+                f"[CONSOLE] Pushing '{label}' ({len(data)} bytes) -> QNX Slot {target_slot} (reboot={int(reboot)})"
+            )
+            self._record_event("info", "OTA Push Started", f"{label} -> Slot {target_slot}")
+
+        self._broadcast("serial", {"line": line})
+        self.broadcast_state()
+
+        if cut_power_at_mb is not None:
+            return self._execute_mid_flash_power_cut(port, bytes(data), label, target_slot, cut_power_at_mb)
+
+        return self._execute_standard_push(port, bytes(data), label, target_slot, reboot)
+
+    def _execute_mid_flash_power_cut(
+        self,
+        port: int,
+        data: bytes,
+        label: str,
+        target_slot: str,
+        cut_mb: int,
+    ) -> dict[str, Any]:
+        cut_bytes = min(len(data) - 4096, 256 + max(1, cut_mb) * 1024 * 1024)
+        sock: socket.socket | None = None
+        try:
+            sock = socket.create_connection(("127.0.0.1", port), timeout=10.0)
+            hdr = (
+                f"POST /update HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{port}\r\n"
+                f"Content-Length: {len(data)}\r\n"
+                f"Content-Type: application/octet-stream\r\n"
+                f"Connection: close\r\n\r\n"
+            ).encode("ascii")
+            sock.sendall(hdr)
+
+            sent = 0
+            chunk_sz = 65536
+            last_emit = 0.0
+            while sent < cut_bytes:
+                end = min(sent + chunk_sz, cut_bytes)
+                sock.sendall(data[sent:end])
+                sent = end
+                now = time.monotonic()
+                if now - last_emit >= 0.08 or sent == cut_bytes:
+                    with self._lock:
+                        self._transfer["bytes_sent"] = sent
+                        self._transfer["phase"] = "streaming_partial_payload"
+                    self.broadcast_state()
+                    last_emit = now
+
+            # Wait until QNX qguardd confirms sectors are actively written to raw partitions
+            target_confirm = max(1024 * 1024, cut_bytes - (768 * 1024))
+            observed = 0
+            phase = "flashing"
+            deadline = time.monotonic() + 20.0
+            while time.monotonic() < deadline:
+                try:
+                    code, st = target_http_get(port, "/status", timeout=2.0)
+                    if code == 200 and st.get("ota", {}).get("in_progress"):
+                        observed = int(st["ota"].get("bytes_written", 0))
+                        phase = str(st["ota"].get("last_result", "flashing"))
+                        with self._lock:
+                            self._target_status = st
+                            self._transfer["bytes_written"] = observed
+                            self._transfer["phase"] = phase
+                        self.broadcast_state()
+                        if observed >= target_confirm:
+                            break
+                except Exception:
+                    break
+                time.sleep(0.1)
+
+            cut_res = self.power_cut(
+                reason=f"Mid-flash SIGKILL while {phase} ({observed / (1024 * 1024):.2f} MiB written to Slot {target_slot})"
+            )
+            with self._lock:
+                self._disk_stain = {
+                    "slot": target_slot,
+                    "bytes_written": observed or cut_bytes,
+                    "total_bytes": len(data),
+                    "ifs_size": self._transfer["ifs_size"],
+                    "root_size": self._transfer["root_size"],
+                    "ts": now_hms(),
+                }
+                self._transfer["active"] = False
+                self._transfer["phase"] = "power_cut"
+                self._transfer["last_message"] = cut_res.get("message", "")
+            self.broadcast_state()
+            return cut_res
+        except Exception as exc:
+            with self._lock:
+                self._transfer["active"] = False
+                self._transfer["phase"] = "error"
+                self._transfer["last_message"] = str(exc)
+            self.broadcast_state()
+            return {"ok": False, "error": f"Mid-flash power-cut test failed: {exc}"}
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+    def _execute_standard_push(
+        self,
+        port: int,
+        data: bytes,
+        label: str,
+        target_slot: str,
+        reboot: bool,
+    ) -> dict[str, Any]:
+        req_path = "/update?reboot=1" if reboot else "/update"
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60.0)
+        http_status: int | None = None
+        resp_body: dict[str, Any] = {}
+        try:
+            conn.putrequest("POST", req_path)
+            conn.putheader("Connection", "close")
+            conn.putheader("Content-Length", str(len(data)))
+            conn.putheader("Content-Type", "application/octet-stream")
+            conn.endheaders()
+
+            mv = memoryview(data)
+            off = 0
+            chunk_sz = 65536
+            last_emit = 0.0
+            try:
+                while off < len(mv):
+                    end = min(off + chunk_sz, len(mv))
+                    conn.send(mv[off:end])
+                    off = end
+                    now = time.monotonic()
+                    if now - last_emit >= 0.08 or off == len(mv):
+                        with self._lock:
+                            self._transfer["bytes_sent"] = off
+                            self._transfer["phase"] = "streaming"
+                        self.broadcast_state()
+                        last_emit = now
+            except (BrokenPipeError, ConnectionResetError):
+                # Expected when qguardd rejects early (403/409) after reading 256-byte header
+                pass
+
+            resp = conn.getresponse()
+            http_status = resp.status
+            raw = resp.read().decode("utf-8", errors="replace")
+            try:
+                resp_body = json.loads(raw) if raw else {}
+            except json.JSONDecodeError:
+                resp_body = {"raw": raw}
+        except Exception as exc:
+            with self._lock:
+                self._transfer["active"] = False
+                self._transfer["phase"] = "interrupted"
+                self._transfer["last_message"] = str(exc)
+                self._record_event("warn", "OTA Interrupted", f"{label}: {exc}")
+            self._refresh_disk_meta()
+            self.broadcast_state()
+            return {"ok": False, "error": f"Transfer interrupted: {exc}"}
+        finally:
+            conn.close()
+
+        ok = http_status == 200 and resp_body.get("ok") is True
+        if ok:
+            msg = (
+                f"HTTP 200 OK — Staged v{resp_body.get('version', '?')} (epoch {resp_body.get('epoch', '?')}) "
+                f"to Slot {resp_body.get('staged_slot', target_slot)} "
+                f"(ping-pong copy {resp_body.get('copy', '?')}, seq={resp_body.get('seq', '?')})."
+            )
+            if reboot:
+                msg += " Rebooting into TRIAL with hardware watchdog armed."
+            level = "ok"
+            ev_title = f"OTA Staged (HTTP {http_status})"
+        else:
+            err_detail = resp_body.get("error", f"HTTP {http_status}")
+            msg = f"Rejected with HTTP {http_status}: {err_detail}"
+            level = "warn" if (http_status and 400 <= http_status < 500) else "error"
+            ev_title = f"OTA Rejected (HTTP {http_status})"
+
+        with self._lock:
+            self._transfer["active"] = False
+            self._transfer["phase"] = "staged" if ok else "rejected"
+            self._transfer["last_http_status"] = http_status
+            self._transfer["last_message"] = msg
+            if ok:
+                # Successful full flash clears any prior interrupted-write stain on target_slot
+                if self._disk_stain["slot"] == target_slot:
+                    self._disk_stain = {
+                        "slot": None,
+                        "bytes_written": 0,
+                        "total_bytes": 0,
+                        "ifs_size": 0,
+                        "root_size": 0,
+                        "ts": None,
+                    }
+            if ok and reboot:
+                self._vm_state = "booting"
+                self._agent_reachable = False
+                self._target_status = None
+                self._boot_pipeline = self._fresh_boot_pipeline("ovmf")
+            line = self._append_serial(f"[CONSOLE] {msg}")
+            self._record_event(level, ev_title, msg)
+
+        self._refresh_disk_meta()
+        self._broadcast("serial", {"line": line})
+        self.broadcast_state()
+        return {
+            "ok": ok,
+            "http_status": http_status,
+            "message": msg if ok else None,
+            "error": None if ok else msg,
+            "response": resp_body,
+        }
+
+    def _update_boot_pipeline_from_line(self, proc: subprocess.Popen[bytes], text: str) -> bool:
+        """Parse real UEFI/QNX serial lines into live hardware pipeline telemetry."""
+        changed = False
+        with self._lock:
+            if self._proc is not proc:
+                return False
+            bp = self._boot_pipeline
+
+            if "[QGUARD-UEFI] QNX 8.0 A/B Boot Switcher" in text:
+                self._vm_state = "booting"
+                self._agent_reachable = False
+                self._target_status = None
+                self._boot_pipeline = self._fresh_boot_pipeline("uefi")
+                return True
+
+            if "PREVIOUS BOOT TRIGGERED WDT RESET!" in text:
+                bp["wdt_reset_seen"] = True
+                changed = True
+
+            m_slot = BOOT_SLOT_RE.search(text)
+            if m_slot:
+                bp["boot_mode"] = m_slot.group(1)
+                bp["booting_slot"] = m_slot.group(2)
+                bp["stage"] = "uefi"
+                changed = True
+
+            m_rb = ROLLBACK_SLOT_RE.search(text)
+            if m_rb:
+                bp["boot_mode"] = "ROLLBACK"
+                bp["booting_slot"] = m_rb.group(1)
+                bp["rollback_triggered"] = True
+                bp["stage"] = "rollback"
+                changed = True
+
+            m_wdt = WDT_ARM_RE.search(text)
+            if m_wdt:
+                bp["wdt_armed"] = True
+                bp["wdt_window_sec"] = int(m_wdt.group(1))
+                bp["wdt_armed_at_ms"] = int(time.time() * 1000)
+                bp["stage"] = "wdt_armed"
+                changed = True
+
+            if "[QNX-QGUARD] Booting QNX Neutrino 8.0" in text:
+                bp["stage"] = "kernel"
+                changed = True
+            elif "[QNX-SLOT-B-HANG]" in text:
+                bp["stage"] = "hang_or_fail"
+                changed = True
+            elif "[qguardd] Listening on" in text:
+                bp["stage"] = "network"
+                changed = True
+            elif "[qguard-verify] Starting one-shot boot verification" in text:
+                bp["stage"] = "verify"
+                bp["checks"] = []
+                changed = True
+            elif "[qguard-verify] CHECK " in text:
+                m_chk = VERIFY_CHECK_RE.search(text)
+                if m_chk:
+                    bp["checks"].append({
+                        "name": m_chk.group(1).strip(),
+                        "status": "pass" if m_chk.group(2) == "PASS" else "fail",
+                    })
+                    changed = True
+            elif "[qguard-verify] VERIFICATION FAILED" in text:
+                bp["stage"] = "hang_or_fail"
+                changed = True
+            elif "[qguard-verify] ALL CHECKS PASSED" in text:
+                bp["stage"] = "committed"
+                bp["wdt_armed"] = False
+                changed = True
+        return changed
+
+    def _serial_reader(self, proc: subprocess.Popen[bytes]) -> None:
+        assert proc.stdout is not None
+        fd = proc.stdout.fileno()
+        buf = b""
+        batch: list[dict[str, Any]] = []
+        last_flush = time.monotonic()
+
+        while not self._stop_flag.is_set():
+            rlist, _, _ = select.select([fd], [], [], 0.05)
+            now = time.monotonic()
+            if not rlist:
+                if batch:
+                    self._broadcast("serial", {"lines": batch})
+                    batch = []
+                    last_flush = now
+                if proc.poll() is not None:
+                    break
+                continue
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf += chunk
+            parts = buf.split(b"\n")
+            buf = parts[-1]
+            state_dirty = False
+            for raw_line in parts[:-1]:
+                text = raw_line.decode("utf-8", errors="replace")
+                if text.strip() == "":
+                    continue
+                entry = self._append_serial(text)
+                batch.append(entry)
+                if self._update_boot_pipeline_from_line(proc, entry["text"]):
+                    state_dirty = True
+
+            if state_dirty:
+                self._refresh_disk_meta()
+                self.broadcast_state()
+
+            if batch and (now - last_flush >= 0.05 or len(batch) >= 12):
+                self._broadcast("serial", {"lines": batch})
+                batch = []
+                last_flush = now
+
+        if buf:
+            text = buf.decode("utf-8", errors="replace").strip()
+            if text:
+                batch.append(self._append_serial(text))
+        if batch:
+            self._broadcast("serial", {"lines": batch})
+
+        rc = proc.wait()
+        with self._lock:
+            if self._proc is proc:
+                self._proc = None
+                if self._vm_state != "power_cut":
+                    self._vm_state = "off"
+                self._agent_reachable = False
+                self._target_status = None
+                line = self._append_serial(f"[CONSOLE] QEMU process exited (rc={rc})")
+                self._broadcast("serial", {"line": line})
+        self._refresh_disk_meta()
+        self.broadcast_state()
+
+    def _poll_loop(self) -> None:
+        last_disk_poll = 0.0
+        last_broadcast_sig = ""
+        while not self._stop_flag.is_set():
+            with self._lock:
+                proc = self._proc
+                port = self._vm_port
+                transfer_active = bool(self._transfer["active"])
+
+            alive = proc is not None and proc.poll() is None
+            if alive and port is not None:
+                try:
+                    code, st = target_http_get(port, "/status", timeout=1.2)
+                    if code == 200:
+                        with self._lock:
+                            if self._proc is proc:
+                                self._target_status = st
+                                self._disk_meta = st.get("meta", self._disk_meta)
+                                self._agent_reachable = True
+                                if self._vm_state != "running":
+                                    self._vm_state = "running"
+                                    self._last_transition_ts = now_hms()
+                                    self._record_event(
+                                        "ok",
+                                        "Target Online",
+                                        f"Slot {st.get('running_slot')} v{st.get('version')} "
+                                        f"({st.get('meta', {}).get('state')}, seq={st.get('meta', {}).get('seq')})",
+                                    )
+                                if st.get("ota", {}).get("in_progress"):
+                                    self._transfer["bytes_written"] = int(st["ota"].get("bytes_written", 0))
+                                    self._transfer["phase"] = str(st["ota"].get("last_result", "flashing"))
+                except Exception:
+                    with self._lock:
+                        if self._proc is proc and self._vm_state == "running":
+                            self._agent_reachable = False
+
+            now = time.monotonic()
+            if (not alive or not self._agent_reachable) and (now - last_disk_poll >= 1.0):
+                self._refresh_disk_meta()
+                last_disk_poll = now
+
+            snap = self.snapshot()
+            sig = json.dumps(
+                {
+                    "vm": snap["vm"],
+                    "target": snap["target"],
+                    "disk_meta": snap["disk_meta"],
+                    "transfer": snap["transfer"],
+                    "boot_pipeline": snap["boot_pipeline"],
+                    "disk_stain": snap["disk_stain"],
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            if sig != last_broadcast_sig:
+                last_broadcast_sig = sig
+                self._broadcast("state", snap)
+
+            time.sleep(0.18 if transfer_active else 0.45)
+
+    def shutdown(self) -> None:
+        self._stop_flag.set()
+        with self._lock:
+            proc = self._proc
+            self._proc = None
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+def make_handler(ctrl: MissionControlController) -> type[BaseHTTPRequestHandler]:
+    dist_real = os.path.realpath(DIST_DIR)
+
+    class ConsoleHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            # Keep stdout clean for console startup & error messages
+            return
+
+        def _send_json(self, code: int, payload: Any) -> None:
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _read_json_body(self) -> dict[str, Any]:
+            clen = int(self.headers.get("Content-Length", "0"))
+            if clen <= 0:
+                return {}
+            if clen > 1024 * 1024:
+                raise ValueError("JSON body too large")
+            raw = self.rfile.read(clen)
+            return json.loads(raw.decode("utf-8"))
+
+        def _handle_sse(self) -> None:
+            q, initial_snap, serial_hist = ctrl.subscribe_sse()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+
+            try:
+                self._write_sse("state", json.dumps(initial_snap, separators=(",", ":")))
+                if serial_hist:
+                    self._write_sse("serial", json.dumps({"lines": serial_hist}, separators=(",", ":")))
+
+                while True:
+                    try:
+                        ev_name, data = q.get(timeout=10.0)
+                        self._write_sse(ev_name, data)
+                    except queue.Empty:
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                ctrl.unsubscribe_sse(q)
+
+        def _write_sse(self, event_name: str, data: str) -> None:
+            frame = f"event: {event_name}\ndata: {data}\n\n".encode("utf-8")
+            self.wfile.write(frame)
+            self.wfile.flush()
+
+        def _serve_static(self, url_path: str) -> None:
+            rel = url_path.lstrip("/")
+            if not rel:
+                rel = "index.html"
+            candidate = os.path.realpath(os.path.join(dist_real, rel))
+            if not (candidate == dist_real or candidate.startswith(dist_real + os.sep)):
+                self._send_json(403, {"ok": False, "error": "forbidden"})
+                return
+            if not os.path.isfile(candidate):
+                candidate = os.path.join(dist_real, "index.html")
+            if not os.path.isfile(candidate):
+                self._send_json(503, {"ok": False, "error": "SolidJS console UI not built (run 'make console-ui')"})
+                return
+
+            ctype, _ = mimetypes.guess_type(candidate)
+            if not ctype:
+                ctype = "application/octet-stream"
+            with open(candidate, "rb") as f:
+                body = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-cache" if candidate.endswith(".html") else "public, max-age=3600")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path == "/api/state":
+                self._send_json(200, ctrl.snapshot())
+                return
+            if parsed.path == "/api/events":
+                self._handle_sse()
+                return
+            if parsed.path == "/api/health":
+                self._send_json(200, {"ok": True})
+                return
+            self._serve_static(parsed.path)
+
+        def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            try:
+                if parsed.path == "/api/vm/boot":
+                    res = ctrl.boot_vm()
+                    self._send_json(200 if res["ok"] else 409, res)
+                    return
+                if parsed.path == "/api/vm/power-cut":
+                    res = ctrl.power_cut()
+                    self._send_json(200 if res["ok"] else 409, res)
+                    return
+                if parsed.path == "/api/vm/reset-disk":
+                    res = ctrl.reset_disk()
+                    self._send_json(200 if res["ok"] else 409, res)
+                    return
+                if parsed.path == "/api/ota/reboot":
+                    res = ctrl.trigger_clean_reboot()
+                    self._send_json(200 if res["ok"] else 502, res)
+                    return
+                if parsed.path == "/api/ota/push":
+                    body = self._read_json_body()
+                    res = ctrl.push_bundle(
+                        bundle_id=str(body.get("bundle_id", "")),
+                        reboot=bool(body.get("reboot", True)),
+                        tamper=str(body.get("tamper", "none")),
+                        cut_power_at_mb=(
+                            int(body["cut_power_at_mb"])
+                            if body.get("cut_power_at_mb") is not None
+                            else None
+                        ),
+                    )
+                    self._send_json(200, res)
+                    return
+                if parsed.path == "/api/ota/upload":
+                    qs = parse_qs(parsed.query)
+                    reboot = qs.get("reboot", ["1"])[0] == "1"
+                    name = qs.get("name", ["upload.qgb"])[0]
+                    clen = int(self.headers.get("Content-Length", "0"))
+                    if clen <= 0 or clen > 50 * 1024 * 1024:
+                        self._send_json(400, {"ok": False, "error": "Invalid upload size (max 50 MiB)"})
+                        return
+                    raw = self.rfile.read(clen)
+                    res = ctrl.push_bundle(raw_bytes=raw, custom_name=name, reboot=reboot)
+                    self._send_json(200, res)
+                    return
+                self._send_json(404, {"ok": False, "error": "not_found"})
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+
+    return ConsoleHandler
+
+
+def main() -> int:
+    if os.environ.get("QGUARD_IN_DOCKER") != "1":
+        sys.exit("ERROR: host/console/server.py must run inside the QGuard Docker container (use 'make console').")
+
+    ap = argparse.ArgumentParser(description="QGuard Mission Control Server")
+    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--port", type=int, default=3000)
+    ap.add_argument("--no-autostart", action="store_true", help="Do not auto-boot QEMU on server start")
+    args = ap.parse_args()
+
+    ctrl = MissionControlController()
+    atexit.register(ctrl.shutdown)
+
+    def _sig_handler(_signum: int, _frame: Any) -> None:
+        ctrl.shutdown()
+        os._exit(0)
+
+    signal.signal(signal.SIGINT, _sig_handler)
+    signal.signal(signal.SIGTERM, _sig_handler)
+
+    if not args.no_autostart:
+        ctrl.boot_vm()
+
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(ctrl))
+    server.daemon_threads = True
+    print(f"[qguard-console] Mission Control live at http://localhost:{args.port}/ (Ctrl-C to stop)", flush=True)
+    try:
+        server.serve_forever()
+    finally:
+        ctrl.shutdown()
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -10,7 +10,7 @@ Tracks implementation milestones and verification checkpoints against [SPEC.md](
 
 - [x] Shared 128-byte packed ping-pong metadata ABI (`include/qguard_meta.h`, IEEE CRC32, custom GPT GUIDs)
 - [x] Freestanding 20 KB PE32+ UEFI A/B slot switcher (`uefi/bootx64.c`, `uefi/efi_min.h`) with early `i6300esb` arming before `LoadImage`/`StartImage`
-- [x] QNX 8.0 target watchdog & metadata CLI (`qnx/wdt/qguard_wdt.c` -> `qguard-wdt`)
+- [x] QNX 8.0 target watchdog & metadata CLI (`qnx/wdt/qguard_wdt_cli.c`, `qnx/wdt/wdt_i6300esb.c` -> `qguard-wdt`)
 - [x] Host metadata CLI (`tools/qguard_meta_tool.c` -> `qguard-meta`) & deterministic zero-root GPT disk builder (`tools/make_gpt_disk.py`)
 - [x] Minimal QNX 8.0 UEFI IFS images (Slot A healthy v1.0, Slot B healthy v2.0, Slot B hang) mounting `ROOT_A`, `ROOT_B`, and persistent `DATA`
 - [x] Mandatory Dockerized build + QEMU/OVMF workflow (`Dockerfile`, `tools/docker-dev.sh`, `Makefile`)
@@ -43,18 +43,18 @@ Tracks implementation milestones and verification checkpoints against [SPEC.md](
 
 ---
 
-## Milestone 2 — One-Shot Boot Verifier & Mission Control Fleet Console
+## Milestone 2 — One-Shot Boot Verifier & Mission Control Fleet Console (**DONE**)
 
 - [x] Build one-shot deterministic C boot verifier (`qnx/verify/qguard_verify.c` -> `qguard-verify`) replacing a resident health daemon: validates `/system` mount & Ed25519 pubkey, `/data` rw `fsync()`, `io-sock`/`vtnet0` IPv4 lease, native `/dev/ota/status` IPC, local HTTP `/health`, and sorted timeout-bounded `/system/etc/qguard/checks.d/` hooks -> commits via `/dev/ota/ctl` (strictly persisting `QGUARD_META` before disarming `i6300esb`) and exits cleanly (zero idle daemon footprint; verified live in QEMU Tests 1–10 including failing-hook WDT rollback)
-- [ ] Build real-time Mission Control Web Console (`host/console/`):
-  - Live Slot A/B status, ping-pong Copy 0/1 sequence/CRC inspector, hardware WDT state
-  - One-click signed update push (healthy v2.0, tampered bundle, hanging kernel, failing app check)
-  - Live **Pull Power Plug** (`kill -9` QEMU mid-flash) fault-injection trigger + instant recovery view
+- [x] Build real-time SolidJS Mission Control Web Console (`host/console/`, `make console`):
+  - Light Swiss Industrial SolidJS + TypeScript workbench (bundled `IBM Plex Sans` + `IBM Plex Mono`, `lucide-solid` icons, live SSE telemetry) fitting cleanly above a `1920x1080` fold: monumental slot hero readout, live 5-stage boot pipeline + 60fps `i6300esb` countdown meter, interactive 7-partition GPT disk block map (showing live `IFS`/`ROOT` fills and mid-flash interrupted-write staining), dual-copy ping-pong `QGUARD_META` field-diff inspector (live via `qguardd` and raw GPT offline via `qguard-meta dump-json`), and filterable live UEFI/QNX serial bus
+  - Tactile release & fault-injection switchboard (`v2.0.0`, `v3.0.0`, `v1.0.0` downgrade test, hanging kernel, failing app hook, forged Ed25519 signature, corrupted payload, custom `.qgb` upload)
+  - Live **Pull Power** (`SIGKILL` QEMU immediately or deterministically mid-flash at 6 MiB) + one-click cold-boot recovery & baseline disk reset (visually & functionally verified live against QEMU)
 
 ---
 
-## Milestone 3 — Mender v3 Adapter, Code Audit & Submission Package
+## Milestone 3 — Roundtrip Verification, Code Audit & Submission Package
 
-- [ ] Build clean drop-in **Mender v3 Update Module** (`qnx/mender/qguard-mender-module`) forwarding Mender lifecycle states (`Download`, `ArtifactInstall`, `ArtifactReboot`, `ArtifactCommit`, `ArtifactRollback`) to QGuard
-- [ ] Full code quality & security audit (`-Wall -Wextra -Werror`, zero dead code, clean comments)
-- [ ] End-to-end developer quickstart, architecture diagrams, and <3-minute live demo video
+- [x] Add live full-OS **A → B → A** bidirectional roundtrip OTA + anti-downgrade escalation test (`v1.0.0 -> v2.0.0 -> v3.0.0`, `min_epoch` 1 → 2 → 3, signed `v2.0.0` rejected `409`) in `tests/smoke_test.py` (**11/11 passing**)
+- [x] Full code quality & security audit (`-Wall -Wextra -Werror`, zero dead code, fail-closed active-slot overwrite protection, fail-closed unguarded-trial WDT rollback in UEFI, thread-safe `i6300esb` `libpci`/CF8-CFC serialization, fail-closed corrupt-metadata guards in `libmeta`, anti-request-smuggling duplicate `Content-Length` / `Transfer-Encoding` rejection, strict JSON-safe bundle version charset, validated CLI parsing)
+- [ ] Final project rename, architecture diagrams, developer quickstart polish, and <3-minute live demo video

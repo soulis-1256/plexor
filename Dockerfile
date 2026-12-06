@@ -17,6 +17,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         lld \
         make \
         mtools \
+        nodejs \
+        npm \
         openssl \
         ovmf \
         parted \
