@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onMount } from 'solid-js';
+import { createEffect, createSignal, onCleanup, onMount } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import {
   connectEventStream,
@@ -7,14 +7,21 @@ import {
   pushBundle,
   uploadCustomBundle,
   vmBoot,
-  vmPowerCut,
   vmResetDisk,
 } from './api';
-import { DeployPanel } from './components/DeployPanel';
-import { DiskWorkbench } from './components/DiskWorkbench';
-import { MetaInspector } from './components/MetaInspector';
-import { SerialConsole } from './components/SerialConsole';
-import { TopBar } from './components/TopBar';
+import { HeaderBar } from './components/HeaderBar';
+import { InspectorDrawer } from './components/InspectorDrawer';
+import { ScenarioGuide } from './components/ScenarioGuide';
+import { StatusFooter } from './components/StatusFooter';
+import { SystemDiagram } from './components/SystemDiagram';
+import {
+  getActiveSlot,
+  getNextSafeUpdateBundle,
+  getStandbySlot,
+  type ActiveRunState,
+  type ScenarioId,
+  type ScenarioOutcome,
+} from './scenarios';
 import type { ConsoleSnapshot, SerialLine } from './types';
 
 const MAX_SERIAL_LINES = 1500;
@@ -71,12 +78,37 @@ const INITIAL_STATE: ConsoleSnapshot = {
   server_now_ms: 0,
 };
 
+const EMPTY_COMPLETED: Record<ScenarioId, boolean> = {
+  '01_update': false,
+  '02_security': false,
+  '03_hang': false,
+  '04_selftest': false,
+  '05_powercut': false,
+};
+
 export function App() {
   const [state, setState] = createStore<ConsoleSnapshot>(structuredClone(INITIAL_STATE));
   const [serialLines, setSerialLines] = createSignal<SerialLine[]>([]);
   const [sseConnected, setSseConnected] = createSignal(false);
-  const [busyAction, setBusyAction] = createSignal<string | null>(null);
-  const [feedback, setFeedback] = createSignal<{ kind: 'ok' | 'warn' | 'danger'; text: string } | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const [inspectorOpen, setInspectorOpen] = createSignal(false);
+
+  const [selectedId, setSelectedId] = createSignal<ScenarioId>('01_update');
+  const [completedIds, setCompletedIds] = createSignal<Record<ScenarioId, boolean>>({
+    ...EMPTY_COMPLETED,
+  });
+  const [securityChecks, setSecurityChecks] = createSignal({ forged: false, downgrade: false });
+  const [activeRun, setActiveRun] = createSignal<ActiveRunState | null>(null);
+  const [outcomes, setOutcomes] = createSignal<Partial<Record<ScenarioId, ScenarioOutcome>>>({});
+
+  const markComplete = (id: ScenarioId, outcome: ScenarioOutcome) => {
+    setCompletedIds((prev) => ({ ...prev, [id]: true }));
+    setOutcomes((prev) => ({ ...prev, [id]: outcome }));
+  };
+
+  const setOutcome = (id: ScenarioId, outcome: ScenarioOutcome) => {
+    setOutcomes((prev) => ({ ...prev, [id]: outcome }));
+  };
 
   onMount(() => {
     void fetchState()
@@ -99,128 +131,276 @@ export function App() {
     onCleanup(disconnect);
   });
 
+  // Automatically track real QEMU transitions to settle active guided scenarios
+  createEffect(() => {
+    const run = activeRun();
+    if (!run) return;
+
+    const vmState = state.vm.state;
+    const online = vmState === 'running' && state.vm.agent_reachable && state.target !== null;
+    const tgt = state.target;
+
+    if (run.scenarioId === '01_update') {
+      if (online && tgt && tgt.running_slot !== run.baselineSlot && tgt.meta.state === 'CONFIRMED') {
+        markComplete('01_update', {
+          kind: 'ok',
+          text: `Switched cleanly to Slot ${tgt.running_slot} (v${tgt.version}). Slot ${run.baselineSlot} remains untouched as fallback.`,
+        });
+        setActiveRun(null);
+      }
+      return;
+    }
+
+    if (run.scenarioId === '03_hang' || run.scenarioId === '04_selftest') {
+      if (online && tgt && tgt.meta.rollback_count > run.baselineRollbacks) {
+        const msg =
+          run.scenarioId === '03_hang'
+            ? `Hardware watchdog reset the frozen kernel and restored Slot ${tgt.running_slot} (v${tgt.version}) automatically.`
+            : `Failed app self-test vetoed commit; watchdog restored Slot ${tgt.running_slot} (v${tgt.version}) automatically.`;
+        markComplete(run.scenarioId, { kind: 'ok', text: msg });
+        setActiveRun(null);
+      }
+      return;
+    }
+
+    if (run.scenarioId === '05_powercut') {
+      if (run.stage === 'flashing' && vmState === 'power_cut') {
+        setActiveRun({ ...run, stage: 'power_cut' });
+      } else if (run.stage === 'recovering' && online && tgt) {
+        markComplete('05_powercut', {
+          kind: 'ok',
+          text: `Cold boot recovered straight into untouched Slot ${tgt.running_slot} (v${tgt.version}) — zero data loss.`,
+        });
+        setActiveRun(null);
+      }
+    }
+  });
+
   const handleBoot = async () => {
-    setBusyAction('boot');
-    setFeedback(null);
+    setBusy(true);
     try {
-      const res = await vmBoot();
-      if (!res.ok) setFeedback({ kind: 'danger', text: res.error ?? 'Boot failed' });
+      const run = activeRun();
+      if (run && run.scenarioId === '05_powercut' && run.stage === 'power_cut') {
+        setActiveRun({ ...run, stage: 'recovering' });
+      }
+      await vmBoot();
     } finally {
-      setBusyAction(null);
+      setBusy(false);
     }
   };
 
   const handleReboot = async () => {
-    setBusyAction('reboot');
-    setFeedback(null);
+    setBusy(true);
     try {
-      const res = await otaReboot();
-      if (!res.ok) setFeedback({ kind: 'danger', text: res.error ?? 'Reboot failed' });
+      await otaReboot();
     } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handlePowerCut = async () => {
-    setBusyAction('power-cut');
-    try {
-      const res = await vmPowerCut();
-      setFeedback({
-        kind: res.ok ? 'danger' : 'warn',
-        text: res.message ?? res.error ?? 'Power cut executed',
-      });
-    } finally {
-      setBusyAction(null);
+      setBusy(false);
     }
   };
 
   const handleResetDisk = async () => {
-    setBusyAction('reset');
-    setFeedback(null);
+    setBusy(true);
+    setActiveRun(null);
+    setCompletedIds({ ...EMPTY_COMPLETED });
+    setSecurityChecks({ forged: false, downgrade: false });
+    setOutcomes({});
+    setSelectedId('01_update');
     try {
-      const res = await vmResetDisk();
-      if (res.ok) {
-        setFeedback({ kind: 'ok', text: 'Restored clean v1.0.0 baseline GPT disk and cold-booted Slot A.' });
-      } else {
-        setFeedback({ kind: 'danger', text: res.error ?? 'Disk reset failed' });
-      }
+      await vmResetDisk();
     } finally {
-      setBusyAction(null);
+      setBusy(false);
     }
   };
 
-  const handlePush = async (opts: {
-    bundle_id: string;
-    reboot: boolean;
-    tamper?: 'none' | 'signature' | 'payload';
-    cut_power_at_mb?: number | null;
-  }) => {
-    setBusyAction('push');
-    setFeedback(null);
+  const handleRunSafeUpdate = async () => {
+    const plan = getNextSafeUpdateBundle(state);
+    if (!plan.available) return;
+    const baselineSlot = getActiveSlot(state);
+    const baselineRollbacks = state.target?.meta.rollback_count ?? 0;
+
+    setBusy(true);
+    setActiveRun({
+      scenarioId: '01_update',
+      stage: 'flashing',
+      baselineSlot,
+      baselineRollbacks,
+      targetSlot: plan.targetSlot,
+      label: plan.version,
+    });
     try {
-      const res = await pushBundle(opts);
-      if (res.ok) {
-        setFeedback({
-          kind: opts.cut_power_at_mb ? 'danger' : 'ok',
-          text: res.message ?? 'OTA staged.',
-        });
-      } else {
-        setFeedback({
-          kind: res.http_status && res.http_status >= 400 && res.http_status < 500 ? 'warn' : 'danger',
-          text: res.error ?? 'OTA rejected.',
-        });
+      const res = await pushBundle({ bundle_id: plan.bundleId, reboot: true });
+      if (!res.ok) {
+        setActiveRun(null);
+        setOutcome('01_update', { kind: 'danger', text: res.error ?? 'Update failed to start.' });
       }
     } finally {
-      setBusyAction(null);
+      setBusy(false);
     }
   };
 
-  const handleUpload = async (file: File, reboot: boolean) => {
-    setBusyAction('upload');
-    setFeedback(null);
+  const handleRunForgedSig = async () => {
+    setBusy(true);
+    try {
+      const res = await pushBundle({
+        bundle_id: 'v2.0.0',
+        reboot: false,
+        tamper: 'signature',
+      });
+      if (!res.ok && res.http_status === 403) {
+        setSecurityChecks((p) => ({ ...p, forged: true }));
+        markComplete('02_security', {
+          kind: 'ok',
+          text: 'Attack blocked before disk write — forged Ed25519 signature rejected (HTTP 403).',
+        });
+      } else {
+        setOutcome('02_security', {
+          kind: 'warn',
+          text: res.error ?? res.message ?? 'Unexpected response to tampered bundle.',
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunDowngrade = async () => {
+    setBusy(true);
+    try {
+      const res = await pushBundle({ bundle_id: 'v1-downgrade', reboot: false });
+      if (!res.ok && res.http_status === 409) {
+        setSecurityChecks((p) => ({ ...p, downgrade: true }));
+        markComplete('02_security', {
+          kind: 'ok',
+          text: 'Downgrade blocked — v1.0.0 is below the active security version floor (HTTP 409).',
+        });
+      } else {
+        setOutcome('02_security', {
+          kind: 'warn',
+          text: res.error ?? res.message ?? 'Unexpected downgrade response.',
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunFaultRollback = async (scenarioId: '03_hang' | '04_selftest', bundleId: string, label: string) => {
+    const baselineSlot = getActiveSlot(state);
+    const targetSlot = getStandbySlot(state);
+    const baselineRollbacks = state.target?.meta.rollback_count ?? 0;
+
+    setBusy(true);
+    setActiveRun({
+      scenarioId,
+      stage: 'flashing',
+      baselineSlot,
+      baselineRollbacks,
+      targetSlot,
+      label,
+    });
+    try {
+      const res = await pushBundle({ bundle_id: bundleId, reboot: true });
+      if (!res.ok) {
+        setActiveRun(null);
+        setOutcome(scenarioId, { kind: 'danger', text: res.error ?? 'Failed to deploy test build.' });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunPowerCut = async () => {
+    const baselineSlot = getActiveSlot(state);
+    const targetSlot = getStandbySlot(state);
+    const baselineRollbacks = state.target?.meta.rollback_count ?? 0;
+
+    setBusy(true);
+    setActiveRun({
+      scenarioId: '05_powercut',
+      stage: 'flashing',
+      baselineSlot,
+      baselineRollbacks,
+      targetSlot,
+      label: 'v3.0.0 (cut at 6 MiB)',
+    });
+    try {
+      const res = await pushBundle({
+        bundle_id: 'v3.0.0',
+        reboot: true,
+        cut_power_at_mb: 6,
+      });
+      if (!res.ok && state.vm.state !== 'power_cut') {
+        setActiveRun(null);
+        setOutcome('05_powercut', { kind: 'danger', text: res.error ?? 'Power-cut simulation failed.' });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpload = async (file: File, reboot: boolean): Promise<string> => {
+    setBusy(true);
     try {
       const res = await uploadCustomBundle(file, reboot);
-      setFeedback({
-        kind: res.ok ? 'ok' : 'warn',
-        text: res.message ?? res.error ?? `Upload ${file.name}`,
-      });
+      return res.ok
+        ? (res.message ?? `Staged ${file.name} successfully.`)
+        : (res.error ?? `Rejected ${file.name} (HTTP ${res.http_status ?? 'err'}).`);
     } finally {
-      setBusyAction(null);
+      setBusy(false);
     }
   };
 
   return (
-    <div class="shell">
-      <TopBar
+    <div class="app-shell">
+      <HeaderBar
         state={state}
         sseConnected={sseConnected()}
-        busyAction={busyAction()}
-        onBoot={handleBoot}
-        onReboot={handleReboot}
-        onPowerCut={handlePowerCut}
-        onResetDisk={handleResetDisk}
+        busy={busy()}
+        inspectorOpen={inspectorOpen()}
+        onBoot={() => void handleBoot()}
+        onReboot={() => void handleReboot()}
+        onResetDisk={() => void handleResetDisk()}
+        onToggleInspector={() => setInspectorOpen((v) => !v)}
       />
 
-      <main class="deck">
-        <div class="deck-left">
-          <DiskWorkbench state={state} />
-          <DeployPanel
-            state={state}
-            busyAction={busyAction()}
-            feedback={feedback()}
-            onPush={handlePush}
-            onUpload={handleUpload}
-            onDismissFeedback={() => setFeedback(null)}
-          />
-          <MetaInspector state={state} />
-        </div>
-
-        <SerialConsole
-          lines={serialLines()}
-          events={state.events}
-          onClearSerial={() => setSerialLines([])}
+      <main class="workspace">
+        <ScenarioGuide
+          state={state}
+          selectedId={selectedId()}
+          completedIds={completedIds()}
+          securityChecks={securityChecks()}
+          activeRun={activeRun()}
+          outcomes={outcomes()}
+          busy={busy()}
+          onSelect={setSelectedId}
+          onRunSafeUpdate={() => void handleRunSafeUpdate()}
+          onRunForgedSig={() => void handleRunForgedSig()}
+          onRunDowngrade={() => void handleRunDowngrade()}
+          onRunHang={() => void handleRunFaultRollback('03_hang', 'v2-hang', 'hanging kernel')}
+          onRunBadCheck={() => void handleRunFaultRollback('04_selftest', 'v2-badcheck', 'broken self-test build')}
+          onRunPowerCut={() => void handleRunPowerCut()}
+          onColdBoot={() => void handleBoot()}
         />
+
+        <SystemDiagram state={state} />
       </main>
+
+      <StatusFooter
+        state={state}
+        serialCount={serialLines().length}
+        inspectorOpen={inspectorOpen()}
+        onToggleInspector={() => setInspectorOpen((v) => !v)}
+      />
+
+      <InspectorDrawer
+        open={inspectorOpen()}
+        state={state}
+        serialLines={serialLines()}
+        busy={busy()}
+        onClose={() => setInspectorOpen(false)}
+        onClearSerial={() => setSerialLines([])}
+        onUpload={handleUpload}
+      />
     </div>
   );
 }
