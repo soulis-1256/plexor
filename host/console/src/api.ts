@@ -33,10 +33,6 @@ export function vmBoot(): Promise<ApiResponse> {
   return postJson('/api/vm/boot');
 }
 
-export function vmPowerCut(): Promise<ApiResponse> {
-  return postJson('/api/vm/power-cut');
-}
-
 export function vmResetDisk(): Promise<ApiResponse> {
   return postJson('/api/vm/reset-disk');
 }

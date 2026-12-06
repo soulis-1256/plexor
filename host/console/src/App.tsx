@@ -12,16 +12,17 @@ import {
 import { HeaderBar } from './components/HeaderBar';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { ScenarioGuide } from './components/ScenarioGuide';
-import { SystemDiagram, type SecurityPulse } from './components/SystemDiagram';
+import { SystemDiagram } from './components/SystemDiagram';
 import {
   getActiveSlot,
+  getMinEpoch,
   getNextSafeUpdateBundle,
   getStandbySlot,
   type ActiveRunState,
   type ScenarioId,
   type ScenarioOutcome,
 } from './scenarios';
-import type { ConsoleSnapshot, SerialLine } from './types';
+import type { ConsoleSnapshot, RejectionStamp, SerialLine } from './types';
 
 const MAX_SERIAL_LINES = 1500;
 
@@ -97,34 +98,14 @@ export function App() {
     ...EMPTY_COMPLETED,
   });
   const [securityChecks, setSecurityChecks] = createSignal({ forged: false, downgrade: false });
-  const [securityPulse, setSecurityPulse] = createSignal<SecurityPulse | null>(null);
+  const [rejectionStamps, setRejectionStamps] = createSignal<RejectionStamp[]>([]);
   const [activeRun, setActiveRun] = createSignal<ActiveRunState | null>(null);
   const [outcomes, setOutcomes] = createSignal<Partial<Record<ScenarioId, ScenarioOutcome>>>({});
 
-  let pulseTimer: number | undefined;
-  const clearSecurityPulse = () => {
-    if (pulseTimer !== undefined) {
-      window.clearTimeout(pulseTimer);
-      pulseTimer = undefined;
-    }
-    setSecurityPulse(null);
+  const clearRejectionStamps = () => setRejectionStamps([]);
+  const addRejectionStamp = (stamp: RejectionStamp) => {
+    setRejectionStamps((prev) => [...prev.filter((s) => s.code !== stamp.code), stamp]);
   };
-  const triggerSecurityPulse = (kind: 'forged' | 'downgrade') => {
-    if (pulseTimer !== undefined) {
-      window.clearTimeout(pulseTimer);
-    }
-    setSecurityPulse({ kind, id: Date.now() });
-    pulseTimer = window.setTimeout(() => {
-      pulseTimer = undefined;
-      setSecurityPulse(null);
-    }, 5500);
-  };
-
-  onCleanup(() => {
-    if (pulseTimer !== undefined) {
-      window.clearTimeout(pulseTimer);
-    }
-  });
 
   const markComplete = (id: ScenarioId, outcome: ScenarioOutcome) => {
     setCompletedIds((prev) => ({ ...prev, [id]: true }));
@@ -224,7 +205,7 @@ export function App() {
 
   const handleResetDisk = async () => {
     setBusy(true);
-    clearSecurityPulse();
+    clearRejectionStamps();
     setActiveRun(null);
     setCompletedIds({ ...EMPTY_COMPLETED });
     setSecurityChecks({ forged: false, downgrade: false });
@@ -240,7 +221,7 @@ export function App() {
   const handleRunSafeUpdate = async () => {
     const plan = getNextSafeUpdateBundle(state);
     if (!plan.available) return;
-    clearSecurityPulse();
+    clearRejectionStamps();
     const baselineSlot = getActiveSlot(state);
     const baselineRollbacks = state.target?.meta.rollback_count ?? 0;
 
@@ -274,7 +255,12 @@ export function App() {
       });
       if (!res.ok && res.http_status === 403) {
         setSecurityChecks((p) => ({ ...p, forged: true }));
-        triggerSecurityPulse('forged');
+        addRejectionStamp({
+          id: Date.now(),
+          code: 403,
+          title: 'Tampered update',
+          detail: 'Signature mismatch',
+        });
         markComplete('02_security', {
           kind: 'ok',
           text: 'Blocked before disk write — forged Ed25519 signature rejected (HTTP 403).',
@@ -296,7 +282,12 @@ export function App() {
       const res = await pushBundle({ bundle_id: 'v1-downgrade', reboot: false });
       if (!res.ok && res.http_status === 409) {
         setSecurityChecks((p) => ({ ...p, downgrade: true }));
-        triggerSecurityPulse('downgrade');
+        addRejectionStamp({
+          id: Date.now(),
+          code: 409,
+          title: 'Downgrade',
+          detail: `Below Epoch ${getMinEpoch(state)} floor`,
+        });
         markComplete('02_security', {
           kind: 'ok',
           text: 'Downgrade blocked — v1.0.0 is below the active security version floor (HTTP 409).',
@@ -317,7 +308,7 @@ export function App() {
     bundleId: string,
     label: string,
   ) => {
-    clearSecurityPulse();
+    clearRejectionStamps();
     const baselineSlot = getActiveSlot(state);
     const targetSlot = getStandbySlot(state);
     const baselineRollbacks = state.target?.meta.rollback_count ?? 0;
@@ -343,7 +334,7 @@ export function App() {
   };
 
   const handleRunPowerCut = async () => {
-    clearSecurityPulse();
+    clearRejectionStamps();
     const baselineSlot = getActiveSlot(state);
     const targetSlot = getStandbySlot(state);
     const baselineRollbacks = state.target?.meta.rollback_count ?? 0;
@@ -399,7 +390,7 @@ export function App() {
       />
 
       <main class="editorial-main">
-        <SystemDiagram state={state} securityPulse={securityPulse()} />
+        <SystemDiagram state={state} rejectionStamps={rejectionStamps()} />
         <ScenarioGuide
           state={state}
           selectedId={selectedId()}

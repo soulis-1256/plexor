@@ -13,6 +13,7 @@ import {
 } from 'lucide-solid';
 import {
   SCENARIOS,
+  deriveConsolePhase,
   getMinEpoch,
   getNextSafeUpdateBundle,
   getStandbySlot,
@@ -45,12 +46,11 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
   const selected = (): ScenarioSpec =>
     SCENARIOS.find((s) => s.id === props.selectedId) ?? SCENARIOS[0];
 
-  const vmOnline = () =>
-    props.state.vm.state === 'running' && props.state.vm.agent_reachable;
-  const vmPowerCut = () => props.state.vm.state === 'power_cut';
-  const transferActive = () => props.state.transfer.active;
+  const phase = () => deriveConsolePhase(props.state);
+  const vmOnline = () => phase().kind === 'online';
+  const vmPowerCut = () => phase().kind === 'power_cut';
   const canLaunchOta = () =>
-    vmOnline() && !props.busy && !transferActive() && props.activeRun === null;
+    vmOnline() && !props.busy && props.activeRun === null;
 
   const safeUpdate = () => getNextSafeUpdateBundle(props.state);
   const minEpoch = () => getMinEpoch(props.state);
@@ -64,31 +64,30 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
   const liveRunMessage = () => {
     const run = props.activeRun;
     if (!run || run.scenarioId !== props.selectedId) return '';
-    if (run.stage === 'power_cut') {
-      return 'Power cut at 6 MiB! Standby is incomplete — click "Power Back On" above to prove recovery.';
+    const p = phase();
+    if (run.stage === 'power_cut' || p.kind === 'power_cut') {
+      return 'Power cut mid-write. Click "Power Back On" above to prove cold-boot recovery.';
     }
     if (run.stage === 'recovering') {
       return `Cold-booting QNX from untouched Slot ${run.baselineSlot}...`;
     }
-    if (props.state.transfer.active) {
-      return `Streaming ${run.label} into inactive Slot ${run.targetSlot}...`;
+    if (p.kind === 'writing') {
+      return `Writing ${run.label} to inactive Slot ${run.targetSlot}...`;
     }
-    const bp = props.state.boot_pipeline;
-    if (bp.stage === 'rollback' || bp.wdt_reset_seen) {
-      return `Hardware watchdog forced a reset — rolling back to Slot ${run.baselineSlot}...`;
+    if (p.kind === 'rollback') {
+      return `Watchdog forced reset — rolling back to Slot ${run.baselineSlot}...`;
     }
-    if (bp.stage === 'hang_or_fail') {
+    if (p.kind === 'boot_fault') {
       return run.scenarioId === '03_hang'
-        ? 'Broken kernel frozen — waiting for hardware watchdog reset...'
-        : 'App self-test failed — verifier vetoed commit; awaiting rollback...';
+        ? 'Kernel frozen — awaiting hardware watchdog reset...'
+        : 'App self-test failed — commit vetoed; awaiting watchdog reset...';
     }
-    if (bp.stage === 'verify') {
-      return `Slot ${run.targetSlot} booted — running post-boot health checks...`;
+    if (p.kind === 'trial_boot') {
+      return props.state.boot_pipeline.stage === 'verify'
+        ? `Slot ${run.targetSlot} booted — running post-boot health checks...`
+        : `Booting Slot ${run.targetSlot} under hardware watchdog...`;
     }
-    if (props.state.vm.state === 'booting' || bp.wdt_armed) {
-      return `Booting Slot ${run.targetSlot} under hardware watchdog timer...`;
-    }
-    return `Running ${run.label} on live QEMU target...`;
+    return `Verifying bundle header on live QNX target...`;
   };
 
   const idleHint = () => {

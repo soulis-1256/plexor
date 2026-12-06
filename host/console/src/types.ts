@@ -134,7 +134,14 @@ export interface TransferState {
 export interface AuditEvent {
   id: number;
   ts: string;
-  level: 'info' | 'ok' | 'warn' | 'error';
+  level: 'info' | 'ok' | 'warn' | 'error' | 'accent';
+  title: string;
+  detail: string;
+}
+
+export interface RejectionStamp {
+  id: number;
+  code: number;
   title: string;
   detail: string;
 }

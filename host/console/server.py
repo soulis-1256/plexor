@@ -48,6 +48,7 @@ WDT_ARM_RE = re.compile(r"Armed i6300esb hardware watchdog \((\d+)s\)")
 BOOT_SLOT_RE = re.compile(r"STATE=(TRIAL|CONFIRMED|ROLLBACK) -> booting Slot ([AB])")
 ROLLBACK_SLOT_RE = re.compile(r"AUTOMATIC ROLLBACK TO SLOT ([AB])")
 VERIFY_CHECK_RE = re.compile(r"\[qguard-verify\] CHECK (.+?): (PASS|FAIL)")
+BOOT_VER_RE = re.compile(r"\[QNX-QGUARD\] Booting QNX Neutrino 8\.0 \(([^)]+)\)")
 
 BUNDLE_SPECS = [
     {
@@ -186,6 +187,15 @@ class MissionControlController:
 
         self._target_status: dict[str, Any] | None = None
         self._disk_meta: dict[str, Any] | None = None
+        self._ota_pushing = False
+        self._reboot_epoch = 0
+        self._awaiting_uefi_banner = False
+        self._poll_wake = threading.Event()
+        self._write_event_logged = False
+        self._hang_event_logged = False
+        self._meta_recovery_logged = False
+        self._trial_committed = False
+        self._last_boot_reason = "cold"
 
         self._transfer: dict[str, Any] = {
             "active": False,
@@ -359,7 +369,7 @@ class MissionControlController:
                 },
                 "disk_stain": dict(self._disk_stain),
                 "bundles": self._list_bundles(),
-                "events": list(self._events[:30]),
+                "events": list(self._events[:60]),
                 "server_now_ms": int(time.time() * 1000),
             }
 
@@ -402,19 +412,37 @@ class MissionControlController:
                 stderr=subprocess.STDOUT,
                 bufsize=0,
             )
+            was_power_cut = self._vm_state == "power_cut"
             self._proc = proc
             self._vm_port = port
+            self._reboot_epoch += 1
+            self._awaiting_uefi_banner = True
             self._vm_state = "booting"
             self._agent_reachable = False
             self._target_status = None
             self._boot_pipeline = self._fresh_boot_pipeline("ovmf")
             self._boot_count += 1
             self._last_transition_ts = now_hms()
+            self._hang_event_logged = False
+            self._meta_recovery_logged = False
+            self._trial_committed = False
+            self._last_boot_reason = "power_cut_recovery" if was_power_cut else "cold"
 
             line = self._append_serial(
                 f"[CONSOLE] Cold-booting QEMU Q35 + OVMF + i6300esb (pid={proc.pid}, hostfwd=:{port} -> QNX :8080)"
             )
-            self._record_event("info", "VM Boot", f"QEMU started (pid={proc.pid}, tcp :{port})")
+            if was_power_cut:
+                self._record_event(
+                    "info",
+                    "Cold boot",
+                    "Power restored · bootloader reading dual metadata copies",
+                )
+            else:
+                self._record_event(
+                    "info",
+                    "Cold boot",
+                    "QEMU Q35 + OVMF starting · bootloader reading metadata copies",
+                )
 
             t = threading.Thread(target=self._serial_reader, args=(proc,), daemon=True)
             self._serial_thread = t
@@ -424,18 +452,27 @@ class MissionControlController:
         self.broadcast_state()
         return {"ok": True, "message": f"QEMU booting on forwarded TCP port {port}"}
 
-    def power_cut(self, reason: str = "Manual power plug pull") -> dict[str, Any]:
+    def power_cut(
+        self,
+        reason: str = "Manual power plug pull",
+        event_title: str | None = None,
+        event_detail: str | None = None,
+    ) -> dict[str, Any]:
         with self._lock:
             proc = self._proc
             if proc is None or proc.poll() is not None:
                 return {"ok": False, "error": "QEMU VM is not running"}
             pid = proc.pid
+            running_slot = (self._target_status or {}).get("running_slot") or (self._disk_meta or {}).get("active_slot", "A")
             proc.kill()
             try:
-                proc.wait(timeout=3.0)
+                proc.wait(timeout=1.0)
             except subprocess.TimeoutExpired:
                 pass
             self._proc = None
+            self._ota_pushing = False
+            self._reboot_epoch += 1
+            self._awaiting_uefi_banner = False
             self._vm_state = "power_cut"
             self._agent_reachable = False
             self._target_status = None
@@ -444,7 +481,11 @@ class MissionControlController:
             self._power_cut_count += 1
             self._last_transition_ts = now_hms()
             line = self._append_serial(f"[CONSOLE] POWER CUT: Instant SIGKILL sent to QEMU pid={pid} ({reason})")
-            self._record_event("error", "Power Cut (SIGKILL)", f"Killed QEMU pid={pid} — {reason}")
+            self._record_event(
+                "error",
+                event_title or "Power cut (SIGKILL)",
+                event_detail or f"VM killed abruptly · running Slot {running_slot} untouched",
+            )
 
         self._refresh_disk_meta()
         self._broadcast("serial", {"line": line})
@@ -464,7 +505,7 @@ class MissionControlController:
 
     def reset_disk(self) -> dict[str, Any]:
         with self._lock:
-            if self._transfer["active"]:
+            if self._transfer["active"] or self._ota_pushing:
                 return {"ok": False, "error": "Wait for active OTA transfer to finish (or pull power plug first)"}
             proc = self._proc
             if proc is not None and proc.poll() is None:
@@ -475,6 +516,9 @@ class MissionControlController:
                     proc.kill()
                     proc.wait()
             self._proc = None
+            self._ota_pushing = False
+            self._reboot_epoch += 1
+            self._awaiting_uefi_banner = False
             self._vm_state = "off"
             self._agent_reachable = False
             self._target_status = None
@@ -488,11 +532,16 @@ class MissionControlController:
                 "ts": None,
             }
             self._serial_buf = []
+            self._events = []
+            self._write_event_logged = False
+            self._hang_event_logged = False
+            self._meta_recovery_logged = False
+            self._trial_committed = False
+            self._last_boot_reason = "cold"
             self._ensure_working_disk(reset=True)
 
         self._refresh_disk_meta()
         self._broadcast("serial_reset", {})
-        self._record_event("info", "Disk Reset", "Restored clean v1.0.0 baseline GPT disk image")
         return self.boot_vm()
 
     def trigger_clean_reboot(self) -> dict[str, Any]:
@@ -513,11 +562,18 @@ class MissionControlController:
             return {"ok": False, "error": f"POST /reboot failed: {exc}"}
 
         with self._lock:
+            self._reboot_epoch += 1
+            self._awaiting_uefi_banner = True
             self._vm_state = "booting"
             self._agent_reachable = False
             self._target_status = None
+            self._boot_pipeline = self._fresh_boot_pipeline("ovmf")
+            self._hang_event_logged = False
+            self._meta_recovery_logged = False
+            self._trial_committed = False
+            self._last_boot_reason = "reboot"
             line = self._append_serial("[CONSOLE] Triggered clean QNX sysmgr_reboot() via POST /reboot")
-            self._record_event("info", "Clean Reboot", "POST /reboot -> HTTP 200")
+            self._record_event("info", "Clean reboot", "Triggered QNX sysmgr_reboot() via POST /reboot")
         self._broadcast("serial", {"line": line})
         self.broadcast_state()
         return {"ok": resp.status == 200, "http_status": resp.status, "response": body}
@@ -534,7 +590,7 @@ class MissionControlController:
         with self._lock:
             if self._vm_state != "running" or self._vm_port is None or not self._agent_reachable:
                 return {"ok": False, "error": "Target QNX qguardd is not reachable yet"}
-            if self._transfer["active"]:
+            if self._transfer["active"] or self._ota_pushing:
                 return {"ok": False, "error": "An OTA transfer is already in progress"}
 
             port = self._vm_port
@@ -573,20 +629,25 @@ class MissionControlController:
 
             ifs_size = 0
             root_size = 0
+            hdr_version = ""
             if len(data) >= 256:
                 magic, fmt_ver = struct.unpack_from("<IH", data, 0)
                 if magic == 0x42444751 and fmt_ver == 1:
+                    hdr_version = bytes(data[20:52]).split(b"\x00", 1)[0].decode("ascii", errors="replace")
                     ifs_size, root_size = struct.unpack_from("<II", data, 52)
 
+            payload_total = (ifs_size + root_size) if (ifs_size + root_size) > 0 else len(data)
+            self._ota_pushing = True
+            self._write_event_logged = False
             self._transfer = {
-                "active": True,
+                "active": False,
                 "label": label,
                 "bundle_id": resolved_id,
                 "target_slot": target_slot,
                 "phase": "verifying_header",
                 "bytes_sent": 0,
                 "bytes_written": 0,
-                "total_bytes": len(data),
+                "total_bytes": payload_total,
                 "ifs_size": ifs_size,
                 "root_size": root_size,
                 "cut_power_at_mb": cut_power_at_mb,
@@ -596,8 +657,34 @@ class MissionControlController:
             line = self._append_serial(
                 f"[CONSOLE] Pushing '{label}' ({len(data)} bytes) -> QNX Slot {target_slot} (reboot={int(reboot)})"
             )
-            self._record_event("info", "OTA Push Started", f"{label} -> Slot {target_slot}")
+            size_mib = payload_total / (1024 * 1024)
+            ver_tag = f"v{hdr_version}" if hdr_version and not hdr_version.startswith("v") else (hdr_version or label)
+            if tamper == "signature":
+                self._record_event(
+                    "info",
+                    "Tampered update sent",
+                    f"Modified Ed25519 signature offered for Slot {target_slot}",
+                )
+            elif tamper == "payload":
+                self._record_event(
+                    "info",
+                    "Corrupted payload sent",
+                    f"Payload altered after signing · offered for Slot {target_slot}",
+                )
+            elif resolved_id == "v1-downgrade":
+                self._record_event(
+                    "info",
+                    "Older release sent",
+                    f"{ver_tag} · validly signed but older release",
+                )
+            else:
+                self._record_event(
+                    "info",
+                    "Update offered",
+                    f"{ver_tag} · {size_mib:.1f} MiB signed image for spare Slot {target_slot}",
+                )
 
+        self._poll_wake.set()
         self._broadcast("serial", {"line": line})
         self.broadcast_state()
 
@@ -629,18 +716,12 @@ class MissionControlController:
 
             sent = 0
             chunk_sz = 65536
-            last_emit = 0.0
             while sent < cut_bytes:
                 end = min(sent + chunk_sz, cut_bytes)
                 sock.sendall(data[sent:end])
                 sent = end
-                now = time.monotonic()
-                if now - last_emit >= 0.08 or sent == cut_bytes:
-                    with self._lock:
-                        self._transfer["bytes_sent"] = sent
-                        self._transfer["phase"] = "streaming_partial_payload"
-                    self.broadcast_state()
-                    last_emit = now
+                with self._lock:
+                    self._transfer["bytes_sent"] = sent
 
             # Wait until QNX qguardd confirms sectors are actively written to raw partitions
             target_confirm = max(1024 * 1024, cut_bytes - (768 * 1024))
@@ -653,29 +734,44 @@ class MissionControlController:
                     if code == 200 and st.get("ota", {}).get("in_progress"):
                         observed = int(st["ota"].get("bytes_written", 0))
                         phase = str(st["ota"].get("last_result", "flashing"))
-                        with self._lock:
-                            self._target_status = st
-                            self._transfer["bytes_written"] = observed
-                            self._transfer["phase"] = phase
-                        self.broadcast_state()
+                        if observed > 0:
+                            with self._lock:
+                                self._target_status = st
+                                self._transfer["active"] = True
+                                self._transfer["bytes_written"] = max(int(self._transfer["bytes_written"]), observed)
+                                self._transfer["phase"] = phase
+                                if not self._write_event_logged:
+                                    self._write_event_logged = True
+                                    run_slot = st.get("running_slot", "A" if target_slot == "B" else "B")
+                                    self._record_event(
+                                        "accent",
+                                        f"Writing to Slot {target_slot}",
+                                        f"Ed25519 signature valid · running Slot {run_slot} is never written",
+                                    )
+                            self.broadcast_state()
                         if observed >= target_confirm:
                             break
                 except Exception:
                     break
-                time.sleep(0.1)
+                time.sleep(0.08)
 
+            cut_mib = (observed or cut_bytes) / (1024 * 1024)
+            run_slot = "A" if target_slot == "B" else "B"
             cut_res = self.power_cut(
-                reason=f"Mid-flash SIGKILL while {phase} ({observed / (1024 * 1024):.2f} MiB written to Slot {target_slot})"
+                reason=f"Mid-flash SIGKILL while {phase} ({cut_mib:.2f} MiB written to Slot {target_slot})",
+                event_title=f"Power cut at {cut_mib:.1f} MiB",
+                event_detail=f"VM killed with SIGKILL mid-write · running Slot {run_slot} untouched",
             )
             with self._lock:
                 self._disk_stain = {
                     "slot": target_slot,
                     "bytes_written": observed or cut_bytes,
-                    "total_bytes": len(data),
+                    "total_bytes": int(self._transfer["total_bytes"]) or len(data),
                     "ifs_size": self._transfer["ifs_size"],
                     "root_size": self._transfer["root_size"],
                     "ts": now_hms(),
                 }
+                self._ota_pushing = False
                 self._transfer["active"] = False
                 self._transfer["phase"] = "power_cut"
                 self._transfer["last_message"] = cut_res.get("message", "")
@@ -683,12 +779,15 @@ class MissionControlController:
             return cut_res
         except Exception as exc:
             with self._lock:
+                self._ota_pushing = False
                 self._transfer["active"] = False
                 self._transfer["phase"] = "error"
                 self._transfer["last_message"] = str(exc)
             self.broadcast_state()
             return {"ok": False, "error": f"Mid-flash power-cut test failed: {exc}"}
         finally:
+            with self._lock:
+                self._ota_pushing = False
             if sock is not None:
                 try:
                     sock.close()
@@ -717,19 +816,13 @@ class MissionControlController:
             mv = memoryview(data)
             off = 0
             chunk_sz = 65536
-            last_emit = 0.0
             try:
                 while off < len(mv):
                     end = min(off + chunk_sz, len(mv))
                     conn.send(mv[off:end])
                     off = end
-                    now = time.monotonic()
-                    if now - last_emit >= 0.08 or off == len(mv):
-                        with self._lock:
-                            self._transfer["bytes_sent"] = off
-                            self._transfer["phase"] = "streaming"
-                        self.broadcast_state()
-                        last_emit = now
+                    with self._lock:
+                        self._transfer["bytes_sent"] = off
             except (BrokenPipeError, ConnectionResetError):
                 # Expected when qguardd rejects early (403/409) after reading 256-byte header
                 pass
@@ -743,6 +836,7 @@ class MissionControlController:
                 resp_body = {"raw": raw}
         except Exception as exc:
             with self._lock:
+                self._ota_pushing = False
                 self._transfer["active"] = False
                 self._transfer["phase"] = "interrupted"
                 self._transfer["last_message"] = str(exc)
@@ -751,27 +845,44 @@ class MissionControlController:
             self.broadcast_state()
             return {"ok": False, "error": f"Transfer interrupted: {exc}"}
         finally:
+            with self._lock:
+                self._ota_pushing = False
             conn.close()
 
         ok = http_status == 200 and resp_body.get("ok") is True
+        staged_slot = str(resp_body.get("staged_slot", target_slot))
         if ok:
             msg = (
                 f"HTTP 200 OK — Staged v{resp_body.get('version', '?')} (epoch {resp_body.get('epoch', '?')}) "
-                f"to Slot {resp_body.get('staged_slot', target_slot)} "
+                f"to Slot {staged_slot} "
                 f"(ping-pong copy {resp_body.get('copy', '?')}, seq={resp_body.get('seq', '?')})."
             )
             if reboot:
                 msg += " Rebooting into TRIAL with hardware watchdog armed."
             level = "ok"
-            ev_title = f"OTA Staged (HTTP {http_status})"
+            ev_title = "Write complete"
+            total_mib = (int(self._transfer["total_bytes"]) or len(data)) / (1024 * 1024)
+            ev_detail = (
+                f"{total_mib:.1f} MiB written to Slot {staged_slot} · "
+                f"ping-pong copy {resp_body.get('copy', '?')} staged (seq {resp_body.get('seq', '?')})"
+            )
         else:
-            err_detail = resp_body.get("error", f"HTTP {http_status}")
+            err_detail = str(resp_body.get("error", f"HTTP {http_status}"))
             msg = f"Rejected with HTTP {http_status}: {err_detail}"
-            level = "warn" if (http_status and 400 <= http_status < 500) else "error"
-            ev_title = f"OTA Rejected (HTTP {http_status})"
+            level = "error"
+            ev_title = f"Refused with HTTP {http_status}"
+            if http_status == 403:
+                ev_detail = "Ed25519 signature mismatch in 256-byte header · 0 bytes written"
+            elif http_status == 409:
+                ev_detail = "Older release blocked by monotonic version floor · 0 bytes written"
+            else:
+                ev_detail = f"{err_detail} · 0 bytes written"
 
         with self._lock:
+            self._ota_pushing = False
             self._transfer["active"] = False
+            if ok:
+                self._transfer["bytes_written"] = int(self._transfer["total_bytes"])
             self._transfer["phase"] = "staged" if ok else "rejected"
             self._transfer["last_http_status"] = http_status
             self._transfer["last_message"] = msg
@@ -786,13 +897,27 @@ class MissionControlController:
                         "root_size": 0,
                         "ts": None,
                     }
+            line = self._append_serial(f"[CONSOLE] {msg}")
+            self._record_event(level, ev_title, ev_detail)
             if ok and reboot:
+                self._reboot_epoch += 1
+                self._awaiting_uefi_banner = True
                 self._vm_state = "booting"
                 self._agent_reachable = False
                 self._target_status = None
-                self._boot_pipeline = self._fresh_boot_pipeline("ovmf")
-            line = self._append_serial(f"[CONSOLE] {msg}")
-            self._record_event(level, ev_title, msg)
+                self._hang_event_logged = False
+                self._meta_recovery_logged = False
+                self._trial_committed = False
+                self._last_boot_reason = "ota_trial"
+                bp_fresh = self._fresh_boot_pipeline("ovmf")
+                bp_fresh["booting_slot"] = staged_slot
+                bp_fresh["boot_mode"] = "TRIAL"
+                self._boot_pipeline = bp_fresh
+                self._record_event(
+                    "info",
+                    f"Rebooting into Slot {staged_slot}",
+                    f"Bootloader tries Slot {staged_slot} once under hardware watchdog",
+                )
 
         self._refresh_disk_meta()
         self._broadcast("serial", {"line": line})
@@ -814,66 +939,151 @@ class MissionControlController:
             bp = self._boot_pipeline
 
             if "[QGUARD-UEFI] QNX 8.0 A/B Boot Switcher" in text:
+                prev_slot = bp["booting_slot"] if bp["stage"] == "ovmf" else None
+                prev_mode = bp["boot_mode"] if bp["stage"] == "ovmf" else None
+                self._reboot_epoch += 1
+                self._awaiting_uefi_banner = True
                 self._vm_state = "booting"
                 self._agent_reachable = False
                 self._target_status = None
-                self._boot_pipeline = self._fresh_boot_pipeline("uefi")
+                self._hang_event_logged = False
+                self._trial_committed = False
+                fresh = self._fresh_boot_pipeline("uefi")
+                fresh["booting_slot"] = prev_slot
+                fresh["boot_mode"] = prev_mode
+                self._boot_pipeline = fresh
                 return True
 
             if "PREVIOUS BOOT TRIGGERED WDT RESET!" in text:
                 bp["wdt_reset_seen"] = True
+                self._record_event(
+                    "error",
+                    "Watchdog fired",
+                    "Intel i6300esb forced a hardware reset of the machine",
+                )
+                changed = True
+
+            if (
+                "QGUARD_META partition found" in text
+                and self._last_boot_reason == "power_cut_recovery"
+                and not self._meta_recovery_logged
+            ):
+                self._meta_recovery_logged = True
+                self._record_event(
+                    "ok",
+                    "Metadata copies agree",
+                    "CRC32 checks passed · active slot remained intact across power cut",
+                )
                 changed = True
 
             m_slot = BOOT_SLOT_RE.search(text)
             if m_slot:
                 bp["boot_mode"] = m_slot.group(1)
                 bp["booting_slot"] = m_slot.group(2)
-                bp["stage"] = "uefi"
+                if not bp["rollback_triggered"]:
+                    bp["stage"] = "uefi"
                 changed = True
 
             m_rb = ROLLBACK_SLOT_RE.search(text)
             if m_rb:
+                restored_slot = m_rb.group(1)
+                failed_slot = "B" if restored_slot == "A" else "A"
                 bp["boot_mode"] = "ROLLBACK"
-                bp["booting_slot"] = m_rb.group(1)
+                bp["booting_slot"] = restored_slot
                 bp["rollback_triggered"] = True
                 bp["stage"] = "rollback"
+                self._last_boot_reason = "rollback"
+                self._record_event(
+                    "warn",
+                    "Rolled back automatically",
+                    f"Slot {failed_slot} was never confirmed · bootloader restoring Slot {restored_slot}",
+                )
                 changed = True
 
             m_wdt = WDT_ARM_RE.search(text)
             if m_wdt:
+                wdt_sec = int(m_wdt.group(1))
                 bp["wdt_armed"] = True
-                bp["wdt_window_sec"] = int(m_wdt.group(1))
+                bp["wdt_window_sec"] = wdt_sec
                 bp["wdt_armed_at_ms"] = int(time.time() * 1000)
                 bp["stage"] = "wdt_armed"
+                self._record_event(
+                    "warn",
+                    "Watchdog armed",
+                    f"Intel i6300esb hardware timer running ({wdt_sec}s) before kernel start",
+                )
                 changed = True
 
             if "[QNX-QGUARD] Booting QNX Neutrino 8.0" in text:
-                bp["stage"] = "kernel"
+                m_ver = BOOT_VER_RE.search(text)
+                ver_txt = m_ver.group(1) if m_ver else ""
+                slot_hint = bp["booting_slot"] or (self._disk_meta or {}).get("active_slot", "A")
+                # Keep rollback banner visible until the recovered slot comes online
+                if not bp["rollback_triggered"]:
+                    bp["stage"] = "kernel"
+                self._record_event(
+                    "info",
+                    "Kernel starts",
+                    f"QNX Neutrino 8.0 {ver_txt} early boot reached on Slot {slot_hint}".replace("  ", " "),
+                )
                 changed = True
             elif "[QNX-SLOT-B-HANG]" in text:
                 bp["stage"] = "hang_or_fail"
+                if not self._hang_event_logged:
+                    self._hang_event_logged = True
+                    self._record_event(
+                        "error",
+                        "Kernel hangs",
+                        "Frozen in early boot · no recovery possible, awaiting hardware watchdog reset",
+                    )
                 changed = True
             elif "[qguardd] Listening on" in text:
-                bp["stage"] = "network"
+                self._awaiting_uefi_banner = False
+                if not bp["rollback_triggered"] and bp["stage"] != "hang_or_fail":
+                    bp["stage"] = "network"
+                self._poll_wake.set()
                 changed = True
             elif "[qguard-verify] Starting one-shot boot verification" in text:
                 bp["stage"] = "verify"
                 bp["checks"] = []
+                if bp["boot_mode"] == "TRIAL":
+                    self._record_event(
+                        "info",
+                        "Self-test runs",
+                        "One-shot qguard-verify validating mounts, network & checks.d hooks",
+                    )
                 changed = True
             elif "[qguard-verify] CHECK " in text:
                 m_chk = VERIFY_CHECK_RE.search(text)
                 if m_chk:
+                    chk_name = m_chk.group(1).strip()
+                    chk_ok = m_chk.group(2) == "PASS"
                     bp["checks"].append({
-                        "name": m_chk.group(1).strip(),
-                        "status": "pass" if m_chk.group(2) == "PASS" else "fail",
+                        "name": chk_name,
+                        "status": "pass" if chk_ok else "fail",
                     })
+                    if not chk_ok:
+                        self._record_event(
+                            "error",
+                            "Self-test fails",
+                            f"Check '{chk_name}' failed · OS booted, app is unhealthy",
+                        )
                     changed = True
             elif "[qguard-verify] VERIFICATION FAILED" in text:
                 bp["stage"] = "hang_or_fail"
+                self._record_event(
+                    "error",
+                    "Commit vetoed",
+                    "Update stays unconfirmed · hardware watchdog stays armed",
+                )
                 changed = True
             elif "[qguard-verify] ALL CHECKS PASSED" in text:
                 bp["stage"] = "committed"
                 bp["wdt_armed"] = False
+                if "COMMITTED Slot" in text:
+                    self._trial_committed = True
+                self._awaiting_uefi_banner = False
+                self._poll_wake.set()
                 changed = True
         return changed
 
@@ -934,11 +1144,18 @@ class MissionControlController:
         with self._lock:
             if self._proc is proc:
                 self._proc = None
-                if self._vm_state != "power_cut":
+                was_cut = self._vm_state == "power_cut"
+                if not was_cut:
                     self._vm_state = "off"
                 self._agent_reachable = False
                 self._target_status = None
                 line = self._append_serial(f"[CONSOLE] QEMU process exited (rc={rc})")
+                if not was_cut and rc != 0:
+                    self._record_event(
+                        "error",
+                        f"VM failed to start (rc={rc})",
+                        "Check Inspector → Live Serial (disk image may be locked by another QEMU instance)",
+                    )
                 self._broadcast("serial", {"line": line})
         self._refresh_disk_meta()
         self.broadcast_state()
@@ -950,33 +1167,99 @@ class MissionControlController:
             with self._lock:
                 proc = self._proc
                 port = self._vm_port
-                transfer_active = bool(self._transfer["active"])
+                ota_pushing = self._ota_pushing
+                awaiting_uefi = self._awaiting_uefi_banner
+                req_epoch = self._reboot_epoch
+                vm_state_before = self._vm_state
 
             alive = proc is not None and proc.poll() is None
-            if alive and port is not None:
+            if alive and port is not None and not awaiting_uefi:
                 try:
                     code, st = target_http_get(port, "/status", timeout=1.2)
                     if code == 200:
                         with self._lock:
-                            if self._proc is proc:
-                                self._target_status = st
-                                self._disk_meta = st.get("meta", self._disk_meta)
-                                self._agent_reachable = True
-                                if self._vm_state != "running":
-                                    self._vm_state = "running"
-                                    self._last_transition_ts = now_hms()
-                                    self._record_event(
-                                        "ok",
-                                        "Target Online",
-                                        f"Slot {st.get('running_slot')} v{st.get('version')} "
-                                        f"({st.get('meta', {}).get('state')}, seq={st.get('meta', {}).get('seq')})",
-                                    )
-                                if st.get("ota", {}).get("in_progress"):
-                                    self._transfer["bytes_written"] = int(st["ota"].get("bytes_written", 0))
-                                    self._transfer["phase"] = str(st["ota"].get("last_result", "flashing"))
+                            if self._proc is proc and self._reboot_epoch == req_epoch:
+                                meta_state = str(st.get("meta", {}).get("state", "UNKNOWN"))
+                                # During TRIAL boot, keep vm_state="booting" until qguard-verify commits
+                                # so the UI never flashes "Online" mid-verification or before a self-test fails.
+                                if self._vm_state == "booting" and meta_state == "TRIAL":
+                                    self._disk_meta = st.get("meta", self._disk_meta)
+                                else:
+                                    self._target_status = st
+                                    self._disk_meta = st.get("meta", self._disk_meta)
+                                    self._agent_reachable = True
+                                    if self._vm_state != "running":
+                                        was_committed = self._trial_committed
+                                        was_rollback = (
+                                            self._boot_pipeline["rollback_triggered"]
+                                            or self._last_boot_reason == "rollback"
+                                        )
+                                        was_cut_recovery = self._last_boot_reason == "power_cut_recovery"
+                                        self._vm_state = "running"
+                                        self._last_transition_ts = now_hms()
+                                        # Atomically settle boot pipeline when confirmed OS comes online
+                                        self._boot_pipeline["stage"] = "idle"
+                                        self._boot_pipeline["booting_slot"] = None
+                                        self._boot_pipeline["boot_mode"] = None
+                                        self._boot_pipeline["wdt_armed"] = False
+                                        self._boot_pipeline["wdt_reset_seen"] = False
+                                        self._boot_pipeline["rollback_triggered"] = False
+                                        self._trial_committed = False
+                                        self._last_boot_reason = "online"
+                                        run_slot = str(st.get("running_slot", "A"))
+                                        other_slot = "B" if run_slot == "A" else "A"
+                                        run_ver = str(st.get("version", "?"))
+                                        if was_committed:
+                                            self._record_event(
+                                                "ok",
+                                                "Update committed",
+                                                f"Slot {run_slot} is now running v{run_ver} · watchdog disarmed",
+                                            )
+                                        elif was_rollback:
+                                            self._record_event(
+                                                "ok",
+                                                f"Slot {run_slot} running again",
+                                                f"v{run_ver} restored automatically · /data untouched",
+                                            )
+                                        elif was_cut_recovery:
+                                            self._record_event(
+                                                "ok",
+                                                "Recovered. Running slot intact",
+                                                f"Slot {run_slot} running v{run_ver} · half-written Slot {other_slot} ignored",
+                                            )
+                                        else:
+                                            self._record_event(
+                                                "ok",
+                                                f"Slot {run_slot} running",
+                                                f"v{run_ver} confirmed · /data mounted · ready for updates",
+                                            )
+                                    ota = st.get("ota", {})
+                                    if self._ota_pushing and ota.get("in_progress"):
+                                        bw = int(ota.get("bytes_written", 0))
+                                        if bw > 0:
+                                            self._transfer["active"] = True
+                                            self._transfer["bytes_written"] = max(
+                                                int(self._transfer["bytes_written"]), bw
+                                            )
+                                            self._transfer["phase"] = str(ota.get("last_result", "flashing"))
+                                            if not self._write_event_logged:
+                                                self._write_event_logged = True
+                                                t_slot = str(self._transfer.get("target_slot") or "B")
+                                                r_slot = str(st.get("running_slot", "A" if t_slot == "B" else "B"))
+                                                self._record_event(
+                                                    "accent",
+                                                    f"Writing to Slot {t_slot}",
+                                                    f"Ed25519 signature valid · running Slot {r_slot} is never written",
+                                                )
                 except Exception:
                     with self._lock:
-                        if self._proc is proc and self._vm_state == "running":
+                        # Never drop agent_reachable mid-upload (heavy raw disk fsync can briefly stall /status)
+                        if (
+                            self._proc is proc
+                            and self._reboot_epoch == req_epoch
+                            and self._vm_state == "running"
+                            and not self._ota_pushing
+                        ):
                             self._agent_reachable = False
 
             now = time.monotonic()
@@ -993,6 +1276,7 @@ class MissionControlController:
                     "transfer": snap["transfer"],
                     "boot_pipeline": snap["boot_pipeline"],
                     "disk_stain": snap["disk_stain"],
+                    "events_top": snap["events"][0]["id"] if snap["events"] else 0,
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -1001,17 +1285,20 @@ class MissionControlController:
                 last_broadcast_sig = sig
                 self._broadcast("state", snap)
 
-            time.sleep(0.18 if transfer_active else 0.45)
+            interval = 0.08 if ota_pushing else (0.15 if vm_state_before == "booting" else 0.45)
+            self._poll_wake.wait(timeout=interval)
+            self._poll_wake.clear()
 
     def shutdown(self) -> None:
         self._stop_flag.set()
+        self._poll_wake.set()
         with self._lock:
             proc = self._proc
             self._proc = None
         if proc is not None and proc.poll() is None:
             proc.terminate()
             try:
-                proc.wait(timeout=3.0)
+                proc.wait(timeout=1.0)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()

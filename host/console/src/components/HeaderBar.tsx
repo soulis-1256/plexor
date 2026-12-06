@@ -1,4 +1,5 @@
 import { Power, RefreshCw, RotateCcw, Terminal } from 'lucide-solid';
+import { deriveConsolePhase } from '../scenarios';
 import type { ConsoleSnapshot } from '../types';
 
 interface HeaderBarProps {
@@ -14,47 +15,50 @@ interface HeaderBarProps {
 }
 
 export function HeaderBar(props: HeaderBarProps) {
-  const vmState = () => props.state.vm.state;
-  const isOnline = () => vmState() === 'running' && props.state.vm.agent_reachable;
-  const isOffOrCut = () => vmState() === 'off' || vmState() === 'power_cut';
+  const phase = () => deriveConsolePhase(props.state);
+  const isOnline = () => phase().kind === 'online';
+  const isOffOrCut = () => phase().kind === 'off' || phase().kind === 'power_cut';
 
   const statusInfo = () => {
     if (!props.sseConnected) return { label: 'Connecting...', tone: 'muted' };
-    if (vmState() === 'power_cut') return { label: 'Power Cut', tone: 'danger' };
-    if (vmState() === 'off') return { label: 'Powered Off', tone: 'muted' };
-    if (props.state.transfer.active) return { label: 'Streaming Update', tone: 'accent' };
-    if (props.state.boot_pipeline.stage === 'rollback') return { label: 'Auto-Rollback', tone: 'danger' };
-    if (props.state.boot_pipeline.stage === 'hang_or_fail') return { label: 'Boot Fault', tone: 'danger' };
-    if (vmState() === 'booting' || !props.state.vm.agent_reachable) {
-      return {
-        label: props.state.boot_pipeline.boot_mode === 'TRIAL' ? 'Trial Boot' : 'Booting QNX...',
-        tone: 'warn',
-      };
+    switch (phase().kind) {
+      case 'power_cut':
+        return { label: 'Power Cut', tone: 'danger' };
+      case 'off':
+        return { label: 'Powered Off', tone: 'muted' };
+      case 'writing':
+        return { label: `Writing Slot ${phase().writingSlot ?? ''}`, tone: 'accent' };
+      case 'rollback':
+        return { label: 'Auto-Rollback', tone: 'danger' };
+      case 'boot_fault':
+        return { label: 'Boot Fault', tone: 'danger' };
+      case 'trial_boot':
+        return { label: `Trial Boot · ${phase().bootingSlot ?? ''}`, tone: 'warn' };
+      case 'booting':
+        return { label: 'Booting QNX...', tone: 'warn' };
+      case 'online':
+        return { label: 'QNX Online', tone: 'ok' };
     }
-    return { label: 'QNX Online', tone: 'ok' };
   };
 
   return (
     <header class="masthead">
       <div class="mast-left">
-        <div class="mast-brand">
-          <span class="mast-mark" aria-hidden="true">Q</span>
-          <span class="mast-name">QGUARD</span>
-        </div>
+        <b class="mast-name">QGuard</b>
         <span class="mast-thesis">
-          Two complete QNX OS slots. Updates only write to Standby—never the running OS.
+          Two full OS slots. Updates only ever write to the spare one.
         </span>
       </div>
 
       <div class="mast-right">
-        <div class={`mast-status tone-${statusInfo().tone}`} title="Live QEMU QNX target state">
+        <div class="mast-status" title="Live QEMU QNX target state">
           <span class={`sig-dot dot-${statusInfo().tone}`} />
-          <span class="mast-status-txt">{statusInfo().label}</span>
+          <span>{statusInfo().label}</span>
         </div>
 
         <button
           type="button"
-          class="mast-btn mast-btn-power"
+          class="mast-btn"
           disabled={props.busy || (!isOffOrCut() && !isOnline())}
           onClick={() => (isOffOrCut() ? props.onBoot() : props.onReboot())}
           title={isOffOrCut() ? 'Cold-boot QNX target' : 'Clean reboot QNX target'}
@@ -65,7 +69,7 @@ export function HeaderBar(props: HeaderBarProps) {
 
         <button
           type="button"
-          class="mast-btn mast-btn-reset"
+          class="mast-btn"
           disabled={props.busy}
           onClick={props.onResetDisk}
           title="Restore clean v1.0.0 baseline disk and cold-boot Slot A"

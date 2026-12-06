@@ -21,7 +21,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     whatItTests:
       'Streams a signed QNX release strictly into the inactive Standby slot, reboots into it under the hardware watchdog, verifies system health, and commits the swap.',
     whatToWatch:
-      'Watch the Active slot remain untouched while Standby fills up, then both slots swap roles cleanly.',
+      'Watch the running slot stay at 0 MiB while the spare slot fills, then "Boots from here" moves cleanly over.',
     nextId: '02_security',
   },
   {
@@ -32,7 +32,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     whatItTests:
       'Sends a tampered update with a forged Ed25519 signature and an older v1.0.0 release. QGuard verifies both from the 256-byte header before touching disk.',
     whatToWatch:
-      'Both attacks are rejected immediately while neither OS slot receives a single write.',
+      'Both attacks trigger HTTP 403 / 409 stamps immediately while both OS slots stay at 0 MiB written.',
     nextId: '03_hang',
   },
   {
@@ -43,7 +43,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     whatItTests:
       'Deploys a validly signed kernel that freezes during early boot. Because UEFI armed the hardware watchdog before starting QNX, the timer resets the machine automatically.',
     whatToWatch:
-      'Watch the Hardware Watchdog sweep to zero, force a real reset, and return cleanly to the confirmed slot.',
+      'Watch the hardware watchdog count down to zero, reset the VM, and snap "Boots from here" back to the working slot.',
     nextId: '04_selftest',
   },
   {
@@ -54,7 +54,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     whatItTests:
       'Deploys a full bootable OS whose post-boot app self-test fails. The one-shot verifier vetoes commit and leaves the watchdog armed to force automatic rollback.',
     whatToWatch:
-      'QNX boots up, fails its Health Check, and rolls straight back to the last working slot.',
+      'QNX boots up, fails its self-test in the ledger, vetoes commit, and rolls straight back via the watchdog.',
     nextId: '05_powercut',
   },
   {
@@ -65,7 +65,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     whatItTests:
       'Starts streaming a new OS into the Standby slot and cuts VM power abruptly 6 MiB in. Cold-booting proves the active OS and dual-copy boot metadata survived intact.',
     whatToWatch:
-      'The partial write stays isolated inside Standby; Cold Boot brings QNX straight back on the active slot.',
+      'The red cut line stays isolated inside the spare slot; Cold Boot brings QNX straight back on the intact running slot.',
     nextId: null,
   },
 ];
@@ -96,6 +96,66 @@ export function getStandbySlot(state: ConsoleSnapshot): SlotName {
 
 export function getMinEpoch(state: ConsoleSnapshot): number {
   return state.target?.meta.min_epoch ?? state.disk_meta?.min_epoch ?? 1;
+}
+
+export type ConsolePhaseKind =
+  | 'power_cut'
+  | 'off'
+  | 'writing'
+  | 'boot_fault'
+  | 'rollback'
+  | 'trial_boot'
+  | 'booting'
+  | 'online';
+
+export interface ConsolePhase {
+  kind: ConsolePhaseKind;
+  activeSlot: SlotName;
+  writingSlot: SlotName | null;
+  bootingSlot: SlotName | null;
+}
+
+/**
+ * Single source of truth for the live VM/OTA phase shared across HeaderBar,
+ * SystemDiagram, and ScenarioGuide so components never disagree on the same frame.
+ */
+export function deriveConsolePhase(state: ConsoleSnapshot): ConsolePhase {
+  const activeSlot = getActiveSlot(state);
+  const vmState = state.vm.state;
+  const bp = state.boot_pipeline;
+  const tr = state.transfer;
+
+  if (vmState === 'power_cut') {
+    return { kind: 'power_cut', activeSlot, writingSlot: null, bootingSlot: null };
+  }
+  if (vmState === 'off') {
+    return { kind: 'off', activeSlot, writingSlot: null, bootingSlot: null };
+  }
+  if (tr.active && (tr.target_slot === 'A' || tr.target_slot === 'B')) {
+    return { kind: 'writing', activeSlot, writingSlot: tr.target_slot, bootingSlot: null };
+  }
+  if (bp.stage === 'hang_or_fail') {
+    const slot = bp.booting_slot ?? (activeSlot === 'A' ? 'B' : 'A');
+    return { kind: 'boot_fault', activeSlot, writingSlot: null, bootingSlot: slot };
+  }
+  if (vmState === 'booting' && (bp.stage === 'rollback' || bp.rollback_triggered)) {
+    const slot = bp.booting_slot ?? activeSlot;
+    return { kind: 'rollback', activeSlot, writingSlot: null, bootingSlot: slot };
+  }
+  if (vmState === 'booting') {
+    const meta = state.target?.meta ?? state.disk_meta;
+    const isTrial = bp.boot_mode === 'TRIAL' || meta?.state === 'TRIAL';
+    if (isTrial) {
+      const pend = meta?.pending_slot === 'A' || meta?.pending_slot === 'B' ? meta.pending_slot : null;
+      const slot = bp.booting_slot ?? pend ?? (activeSlot === 'A' ? 'B' : 'A');
+      return { kind: 'trial_boot', activeSlot, writingSlot: null, bootingSlot: slot };
+    }
+    return { kind: 'booting', activeSlot, writingSlot: null, bootingSlot: bp.booting_slot ?? activeSlot };
+  }
+  if (!state.vm.agent_reachable) {
+    return { kind: 'booting', activeSlot, writingSlot: null, bootingSlot: activeSlot };
+  }
+  return { kind: 'online', activeSlot, writingSlot: null, bootingSlot: null };
 }
 
 export function epochToVersion(epoch: number): string {
