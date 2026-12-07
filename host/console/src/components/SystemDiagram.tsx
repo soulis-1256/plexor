@@ -420,27 +420,13 @@ export function SystemDiagram(props: SystemDiagramProps) {
             <span class="rail-origin-stem" aria-hidden="true" />
           </div>
 
-          <div class="rail-cell rail-slot-a">
-            <Show
-              when={bootPointer().target === 'A'}
-              fallback={<span class="rail-bridge" aria-hidden="true" />}
-            >
-              <span class="rail-elbow" aria-hidden="true" />
+          <div class="rail-cell rail-track">
+            <div class={`rail-carriage ${bootPointer().target === 'B' ? 'is-slot-b' : 'is-slot-a'}`}>
               <div class={`boot-flag flag-${bootPointer().tone}`}>
                 <span class="boot-caret" aria-hidden="true">▼</span>
                 <span>{bootPointer().label}</span>
               </div>
-            </Show>
-          </div>
-
-          <div class="rail-cell rail-slot-b">
-            <Show when={bootPointer().target === 'B'}>
-              <span class="rail-elbow" aria-hidden="true" />
-              <div class={`boot-flag flag-${bootPointer().tone}`}>
-                <span class="boot-caret" aria-hidden="true">▼</span>
-                <span>{bootPointer().label}</span>
-              </div>
-            </Show>
+            </div>
           </div>
 
           <div class="rail-cell rail-data" />

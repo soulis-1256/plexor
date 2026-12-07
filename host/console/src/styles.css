@@ -1,77 +1,42 @@
+/* Authentic QNX Brand System: Woodsmoke (#181C1F / #262A2D) + Pure White (#E6EAED) + QNX Coral (#FF443A) */
 :root {
-  --paper: #FAF9F5;
-  --card: #FFFFFF;
-  --surface-sub: #F2F0E8;
-  --ink: #141310;
-  --mut: #6B685F;
-  --hair: #D5D2C9;
-  --ok: #0A7B4F;
-  --bad: #C81E1E;
-  --warn: #C97608;
-  --acc: #E03A1E;
-  --idle: #B9B5A9;
+  --paper: #181C1F;
+  --card: #222629;
+  --surface-sub: #1E2225;
+  --ink: #FFFFFF;
+  --mut: #9BA3AA;
+  --hair: #343A3F;
+  --ok: #E6EAED;
+  --bad: #FF2E4D;
+  --warn: #F2A93B;
+  --acc: #FF443A;
+  --idle: #2E3338;
 
-  --on-ok: #FFFFFF;
+  --on-ok: #14171A;
   --on-bad: #FFFFFF;
-  --on-warn: #FFFFFF;
+  --on-warn: #1A1205;
   --on-acc: #FFFFFF;
 
-  --ok-tint: color-mix(in srgb, var(--ok) 9%, var(--card));
-  --bad-tint: color-mix(in srgb, var(--bad) 9%, var(--card));
-  --warn-tint: color-mix(in srgb, var(--warn) 10%, var(--card));
-  --acc-tint: color-mix(in srgb, var(--acc) 9%, var(--card));
+  --ok-tint: color-mix(in srgb, var(--ok) 14%, var(--card));
+  --bad-tint: color-mix(in srgb, var(--bad) 15%, var(--card));
+  --warn-tint: color-mix(in srgb, var(--warn) 14%, var(--card));
+  --acc-tint: color-mix(in srgb, var(--acc) 16%, var(--card));
 
-  --subtle-line: color-mix(in srgb, var(--ink) 8%, transparent);
-  --deck-bg: color-mix(in srgb, var(--ink) 2.8%, var(--paper));
-  --backdrop: rgba(20, 19, 16, 0.24);
-  --sheet-shadow: 0 24px 60px rgba(20, 19, 16, 0.16), 0 4px 16px rgba(20, 19, 16, 0.08);
-  --toast-shadow: 0 12px 32px rgba(20, 19, 16, 0.14), 0 2px 8px rgba(20, 19, 16, 0.06);
-  --tab-track-bg: #F2F0E9;
-  --tab-active-bg: #FFFFFF;
-  --tab-active-border: transparent;
-  --tab-active-shadow: 0 1px 3px rgba(20, 19, 16, 0.08), 0 1px 1px rgba(20, 19, 16, 0.04);
-  --pill-bg: #FFFFFF;
-  --pill-border: rgba(20, 19, 16, 0.12);
-  --tooltip-bg: #1F1E1A;
-  --tooltip-ink: #F5F3EC;
+  --subtle-line: rgba(255, 255, 255, 0.1);
+  --deck-bg: #262A2D;
+  --backdrop: rgba(10, 12, 14, 0.72);
+  --sheet-shadow: 0 24px 64px rgba(0, 0, 0, 0.7), 0 6px 20px rgba(0, 0, 0, 0.44);
+  --toast-shadow: 0 14px 36px rgba(0, 0, 0, 0.6), 0 3px 10px rgba(0, 0, 0, 0.36);
+  --tab-track-bg: #15181B;
+  --tab-active-bg: #2E3439;
+  --tab-active-shadow: 0 1px 4px rgba(0, 0, 0, 0.36);
+  --pill-bg: #24292D;
+  --pill-border: rgba(255, 255, 255, 0.16);
+  --tooltip-bg: #2C3136;
+  --tooltip-ink: #FFFFFF;
 
   --font-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    --paper: #1A1915;
-    --card: #24231E;
-    --surface-sub: #21201B;
-    --ink: #F1EFE8;
-    --mut: #A29E92;
-    --hair: #3C3A33;
-    --ok: #35B886;
-    --bad: #F0605A;
-    --warn: #E8A33D;
-    --acc: #E03A1E;
-    --idle: #5C5951;
-
-    --on-ok: #0E1713;
-    --on-bad: #FFFFFF;
-    --on-warn: #1A1308;
-    --on-acc: #FFFFFF;
-
-    --subtle-line: color-mix(in srgb, var(--ink) 9%, transparent);
-    --deck-bg: color-mix(in srgb, var(--ink) 3.2%, var(--paper));
-    --backdrop: rgba(8, 8, 6, 0.56);
-    --sheet-shadow: 0 24px 64px rgba(0, 0, 0, 0.56), 0 6px 20px rgba(0, 0, 0, 0.32);
-    --toast-shadow: 0 14px 36px rgba(0, 0, 0, 0.52), 0 3px 10px rgba(0, 0, 0, 0.28);
-    --tab-track-bg: #1D1C18;
-    --tab-active-bg: #2E2D27;
-    --tab-active-border: transparent;
-    --tab-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
-    --pill-bg: #2C2B25;
-    --pill-border: rgba(241, 239, 232, 0.14);
-    --tooltip-bg: #2E2D27;
-    --tooltip-ink: #F1EFE8;
-  }
 }
 
 *,
@@ -142,6 +107,7 @@ select:focus-visible {
 
   .drawer-backdrop,
   .inspector-drawer,
+  .rail-carriage,
   .toggle-track,
   .toggle-track::after {
     transition: none !important;
@@ -178,7 +144,8 @@ select:focus-visible {
   justify-content: space-between;
   gap: 16px;
   padding: 0 clamp(20px, 3vw, 44px);
-  background: var(--paper);
+  background: #14171A;
+  border-bottom: 1px solid var(--subtle-line);
   z-index: 20;
 }
 
@@ -190,10 +157,23 @@ select:focus-visible {
 }
 
 .mast-name {
-  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 16px;
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--ink);
+  flex-shrink: 0;
+}
+
+.mast-name::before {
+  content: '';
+  width: 9px;
+  height: 18px;
+  border-radius: 0;
+  background: var(--acc);
   flex-shrink: 0;
 }
 
@@ -221,7 +201,7 @@ select:focus-visible {
   height: 28px;
   padding: 0 11px;
   margin-right: 4px;
-  border-radius: 999px;
+  border-radius: 0;
   background: color-mix(in srgb, var(--ink) 5%, transparent);
   font-size: 12.5px;
   font-weight: 600;
@@ -233,7 +213,7 @@ select:focus-visible {
 .sig-dot {
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  border-radius: 0;
   flex-shrink: 0;
 }
 
@@ -265,7 +245,7 @@ select:focus-visible {
   height: 30px;
   padding: 0 11px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 0;
   background: transparent;
   color: var(--mut);
   font: 500 12.5px var(--font-sans);
@@ -283,19 +263,25 @@ select:focus-visible {
 }
 
 .mast-btn-inspector {
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  border: 0;
   color: var(--ink);
   font-weight: 600;
 }
 
 .mast-btn-inspector:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ink) 11%, transparent);
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
 }
 
 .mast-btn-inspector.is-open,
 .mast-btn-inspector.is-open:hover {
-  background: color-mix(in srgb, var(--ink) 14%, transparent);
-  color: var(--ink);
+  background: var(--acc);
+  color: var(--on-acc);
+}
+
+.mast-btn-inspector.is-open .mast-count {
+  background: rgba(0, 0, 0, 0.22);
+  color: #FFFFFF;
 }
 
 .mast-count {
@@ -304,7 +290,7 @@ select:focus-visible {
   justify-content: center;
   width: 4.4ch;
   height: 19px;
-  border-radius: 5px;
+  border-radius: 0;
   background: color-mix(in srgb, var(--ink) 8%, transparent);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -396,7 +382,7 @@ select:focus-visible {
 .rail-origin-line {
   position: absolute;
   left: 20px;
-  right: -10px;
+  right: -11px;
   top: 50%;
   height: 2px;
   transform: translateY(-50%);
@@ -404,21 +390,36 @@ select:focus-visible {
   transition: background 220ms ease;
 }
 
-.rail-bridge {
-  position: absolute;
-  left: 0;
-  right: -10px;
-  top: 50%;
-  height: 2px;
-  transform: translateY(-50%);
-  background: var(--rail);
-  transition: background 220ms ease;
+/* Spans Slot A + 10px gap + Slot B (2W + 10px) so 50% + 5px is the exact left edge of Slot B */
+.rail-track {
+  grid-column: 2 / 4;
+  clip-path: inset(-12px -200px -12px 0);
 }
 
-.rail-elbow {
+.rail-carriage {
   position: absolute;
-  left: 0;
-  width: 14px;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  will-change: transform;
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rail-carriage.is-slot-a {
+  transform: translateX(12px);
+}
+
+.rail-carriage.is-slot-b {
+  transform: translateX(calc(50% + 17px));
+}
+
+/* Welded actuator beam extending left from the moving boot head; clipped cleanly at x=0 */
+.rail-carriage::before {
+  content: '';
+  position: absolute;
+  right: calc(100% - 1px);
+  width: 200%;
   top: 50%;
   height: 2px;
   transform: translateY(-50%);
@@ -428,7 +429,7 @@ select:focus-visible {
 
 .boot-flag {
   position: relative;
-  margin-left: 12px;
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -525,7 +526,7 @@ select:focus-visible {
 .bar {
   position: relative;
   height: clamp(104px, 18vh, 172px);
-  border: 1.5px solid var(--ink);
+  border: 1.5px solid color-mix(in srgb, var(--ink) 32%, var(--hair));
   background: repeating-linear-gradient(135deg, transparent 0 6px, var(--hair) 6px 7px);
   overflow: hidden;
   transition: box-shadow 220ms ease;
@@ -645,6 +646,8 @@ select:focus-visible {
 
 .num-block {
   white-space: nowrap;
+  border-left: 2px solid var(--acc);
+  padding-left: 16px;
 }
 
 .num-val {
@@ -760,7 +763,7 @@ select:focus-visible {
   gap: 7px;
   padding: 7px 18px;
   border: 1px solid var(--pill-border);
-  border-radius: 999px;
+  border-radius: 0;
   background: var(--pill-bg);
   color: var(--ink);
   font: 600 13.5px/1.2 var(--font-sans);
@@ -976,31 +979,37 @@ select:focus-visible {
   justify-content: center;
   gap: 6px;
   height: 30px;
-  padding: 0 11px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 0;
   background: transparent;
   color: var(--mut);
   font: 600 12.5px var(--font-sans);
+  letter-spacing: 0.01em;
   white-space: nowrap;
   flex-shrink: 0;
   transition: background-color 140ms ease, color 140ms ease;
 }
 
 .step-tab:hover {
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--ink);
 }
 
 .step-tab.is-selected {
-  background: color-mix(in srgb, var(--ink) 12%, transparent);
-  color: var(--ink);
+  background: var(--acc);
+  color: var(--on-acc);
+}
+
+.step-tab.is-selected .tab-num {
+  color: rgba(255, 255, 255, 0.85);
+  opacity: 1;
 }
 
 .tab-dot {
   width: 15px;
   height: 15px;
-  border-radius: 50%;
+  border-radius: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1138,7 +1147,7 @@ select:focus-visible {
   width: max-content;
   max-width: 300px;
   padding: 8px 12px;
-  border-radius: 8px;
+  border-radius: 0;
   background: var(--tooltip-bg);
   color: var(--tooltip-ink);
   border: 1px solid var(--subtle-line);
@@ -1164,33 +1173,35 @@ select:focus-visible {
   justify-content: center;
   gap: 8px;
   height: 42px;
-  padding: 0 20px;
+  padding: 0 22px;
   border: 0;
-  border-radius: 9px;
-  font: 600 13.5px var(--font-sans);
+  border-radius: 0;
+  font: 600 13px var(--font-sans);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
   white-space: nowrap;
   transition: opacity 130ms ease, background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
 }
 
 .cta-btn:disabled {
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
   color: var(--mut);
-  opacity: 0.72;
+  opacity: 0.65;
 }
 
 .cta-btn.is-running:disabled {
-  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
   color: var(--warn);
   opacity: 1;
 }
 
 .cta-ok {
-  background: var(--ok);
-  color: var(--on-ok);
+  background: var(--acc);
+  color: var(--on-acc);
 }
 
 .cta-ok:hover:not(:disabled) {
-  filter: brightness(1.06);
+  filter: brightness(1.08);
 }
 
 .cta-warn {
@@ -1221,14 +1232,13 @@ select:focus-visible {
 }
 
 .cta-next {
-  background: color-mix(in srgb, var(--ok) 16%, transparent);
-  color: var(--ok);
-  padding: 0 16px;
+  background: var(--acc);
+  color: var(--on-acc);
+  padding: 0 18px;
 }
 
 .cta-next:hover:not(:disabled) {
-  background: var(--ok);
-  color: var(--on-ok);
+  filter: brightness(1.08);
 }
 
 .cta-tonal.is-verified {
@@ -1262,20 +1272,21 @@ select:focus-visible {
 
 .inspector-drawer {
   position: fixed;
-  top: 10px;
-  right: 10px;
-  bottom: 10px;
+  top: 0;
+  right: 0;
+  bottom: 0;
   width: 660px;
-  max-width: calc(100vw - 20px);
-  border-radius: 14px;
+  max-width: 100vw;
+  border-radius: 0;
   overflow: hidden;
   background: var(--card);
-  border: 1px solid var(--subtle-line);
+  border: 0;
+  border-left: 1px solid var(--subtle-line);
   box-shadow: var(--sheet-shadow);
   z-index: 40;
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
-  transform: translateX(calc(100% + 28px));
+  transform: translateX(100%);
   opacity: 0.92;
   will-change: transform, opacity;
   transition: transform 240ms cubic-bezier(0.4, 0, 1, 1), opacity 200ms ease;
@@ -1314,7 +1325,7 @@ select:focus-visible {
   width: 30px;
   height: 30px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 0;
   background: transparent;
   color: var(--mut);
   display: flex;
@@ -1336,18 +1347,18 @@ select:focus-visible {
   gap: 4px;
   margin: 0 20px 14px;
   padding: 4px;
-  border-radius: 10px;
+  border-radius: 0;
   background: var(--tab-track-bg);
 }
 
 .drawer-tab {
   height: 32px;
-  border: 1px solid transparent;
-  border-radius: 7px;
+  border: 0;
+  border-radius: 0;
   background: transparent;
   color: var(--mut);
   font: 600 12.5px var(--font-sans);
-  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
 }
 
 .drawer-tab:hover:not(.is-active) {
@@ -1356,7 +1367,6 @@ select:focus-visible {
 
 .drawer-tab.is-active {
   background: var(--tab-active-bg);
-  border-color: var(--tab-active-border);
   color: var(--ink);
   box-shadow: var(--tab-active-shadow);
 }
@@ -1387,7 +1397,7 @@ select:focus-visible {
   height: 27px;
   padding: 0 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 0;
   background: transparent;
   color: var(--mut);
   font: 500 12px var(--font-sans);
@@ -1405,7 +1415,7 @@ select:focus-visible {
   font-weight: 600;
 }
 
-/* Native pill toggle switch (replaces browser-default blue checkbox) */
+/* Sharp industrial toggle switch */
 .native-toggle {
   position: relative;
   display: inline-flex;
@@ -1416,9 +1426,11 @@ select:focus-visible {
   cursor: pointer;
   user-select: none;
   padding: 2px 4px;
+  transition: color 140ms ease;
 }
 
-.native-toggle:hover {
+.native-toggle:hover,
+.native-toggle:has(.toggle-input:checked) {
   color: var(--ink);
 }
 
@@ -1433,11 +1445,12 @@ select:focus-visible {
 .toggle-track {
   position: relative;
   width: 30px;
-  height: 17px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ink) 18%, transparent);
+  height: 16px;
+  border-radius: 0;
+  background: var(--tab-track-bg);
+  border: 1px solid var(--hair);
   flex-shrink: 0;
-  transition: background-color 160ms ease;
+  transition: background-color 160ms ease, border-color 160ms ease;
 }
 
 .toggle-track::after {
@@ -1445,21 +1458,21 @@ select:focus-visible {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: var(--paper);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  width: 10px;
+  height: 10px;
+  border-radius: 0;
+  background: var(--mut);
   transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease;
 }
 
 .toggle-input:checked + .toggle-track {
-  background: var(--ok);
+  background: var(--acc);
+  border-color: var(--acc);
 }
 
 .toggle-input:checked + .toggle-track::after {
-  transform: translateX(13px);
-  background: #FFFFFF;
+  transform: translateX(14px);
+  background: var(--on-acc);
 }
 
 .toggle-input:focus-visible + .toggle-track {
@@ -1474,7 +1487,7 @@ select:focus-visible {
   height: 27px;
   padding: 0 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 0;
   background: transparent;
   color: var(--mut);
   font: 500 12px var(--font-sans);
@@ -1492,15 +1505,15 @@ select:focus-visible {
   overflow-y: auto;
   margin: 0 16px 16px;
   padding: 14px 16px;
-  border-radius: 10px;
-  background: #13120F;
+  border-radius: 0;
+  background: #0B0E14;
   border: 1px solid color-mix(in srgb, var(--ink) 7%, transparent);
-  color: #E8E6DF;
+  color: #E6EAF0;
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.52;
   scrollbar-width: thin;
-  scrollbar-color: rgba(241, 239, 232, 0.2) transparent;
+  scrollbar-color: rgba(242, 244, 248, 0.2) transparent;
 }
 
 .serial-line {
@@ -1512,7 +1525,7 @@ select:focus-visible {
 }
 
 .serial-ts {
-  color: #7D7A70;
+  color: #6E7887;
   user-select: none;
 }
 
@@ -1619,7 +1632,7 @@ select:focus-visible {
 .meta-table th.col-active {
   color: var(--ok);
   background: color-mix(in srgb, var(--ok) 10%, transparent);
-  border-radius: 6px 6px 0 0;
+  border-radius: 0;
 }
 
 .checks-list {
@@ -1647,7 +1660,7 @@ select:focus-visible {
 
 .chk-fail {
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: 0;
   border-bottom: 0;
   background: var(--bad-tint);
 }
@@ -1682,7 +1695,7 @@ select:focus-visible {
   height: 36px;
   padding: 0 14px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 0;
   background: color-mix(in srgb, var(--ink) 9%, transparent);
   color: var(--ink);
   font: 600 12.5px var(--font-sans);
@@ -1696,7 +1709,7 @@ select:focus-visible {
 .upload-msg {
   padding: 10px 14px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 0;
   background: color-mix(in srgb, var(--ink) 5%, transparent);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -1713,7 +1726,7 @@ select:focus-visible {
   grid-template-columns: 64px 156px minmax(0, 1fr);
   gap: 8px;
   padding: 8px 8px;
-  border-radius: 6px;
+  border-radius: 0;
   border-bottom: 1px solid var(--subtle-line);
   background: transparent;
   font-size: 12px;
