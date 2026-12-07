@@ -61,73 +61,130 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
 
   const currentOutcome = () => props.outcomes[props.selectedId] ?? null;
 
-  const liveRunMessage = () => {
+  const completedCount = () =>
+    SCENARIOS.reduce((acc, s) => acc + (props.completedIds[s.id] ? 1 : 0), 0);
+
+  const liveButtonLabel = (): string => {
     const run = props.activeRun;
-    if (!run || run.scenarioId !== props.selectedId) return '';
+    if (!run) return 'Running…';
     const p = phase();
-    if (run.stage === 'power_cut' || p.kind === 'power_cut') {
-      return 'Power cut mid-write. Click "Power Back On" above to prove cold-boot recovery.';
-    }
-    if (run.stage === 'recovering') {
-      return `Cold-booting QNX from untouched Slot ${run.baselineSlot}...`;
-    }
-    if (p.kind === 'writing') {
-      return `Writing ${run.label} to inactive Slot ${run.targetSlot}...`;
-    }
-    if (p.kind === 'rollback') {
-      return `Watchdog forced reset — rolling back to Slot ${run.baselineSlot}...`;
-    }
-    if (p.kind === 'boot_fault') {
-      return run.scenarioId === '03_hang'
-        ? 'Kernel frozen — awaiting hardware watchdog reset...'
-        : 'App self-test failed — commit vetoed; awaiting watchdog reset...';
-    }
+    if (run.stage === 'recovering') return `Cold booting Slot ${run.baselineSlot}…`;
+    if (p.kind === 'writing') return `Writing Slot ${run.targetSlot}…`;
+    if (p.kind === 'rollback') return `Rolling back to Slot ${run.baselineSlot}…`;
+    if (p.kind === 'boot_fault') return 'Awaiting watchdog…';
     if (p.kind === 'trial_boot') {
       return props.state.boot_pipeline.stage === 'verify'
-        ? `Slot ${run.targetSlot} booted — running post-boot health checks...`
-        : `Booting Slot ${run.targetSlot} under hardware watchdog...`;
+        ? 'Running self-test…'
+        : `Trial booting Slot ${run.targetSlot}…`;
     }
-    return `Verifying bundle header on live QNX target...`;
+    return 'Verifying header…';
   };
 
-  const idleHint = () => {
-    if (props.activeRun && props.activeRun.scenarioId !== props.selectedId) {
+  const inlineCue = (): {
+    tone: 'idle' | 'running' | 'ok' | 'warn' | 'danger';
+    icon: 'none' | 'spin' | 'power' | 'ok' | 'warn';
+    text: string;
+  } => {
+    const run = props.activeRun;
+    if (run && run.scenarioId === props.selectedId) {
+      const p = phase();
+      if (run.stage === 'power_cut' || p.kind === 'power_cut') {
+        return {
+          tone: 'danger',
+          icon: 'power',
+          text: 'Power cut mid-write — click "Power Back On" to prove cold-boot recovery.',
+        };
+      }
+      if (run.stage === 'recovering') {
+        return { tone: 'running', icon: 'spin', text: `Cold-booting QNX from untouched Slot ${run.baselineSlot}…` };
+      }
+      if (p.kind === 'writing') {
+        return { tone: 'running', icon: 'spin', text: `Streaming ${run.label} strictly into spare Slot ${run.targetSlot}…` };
+      }
+      if (p.kind === 'rollback') {
+        return { tone: 'running', icon: 'spin', text: `Watchdog forced reset — rolling back to Slot ${run.baselineSlot}…` };
+      }
+      if (p.kind === 'boot_fault') {
+        return {
+          tone: 'danger',
+          icon: 'spin',
+          text:
+            run.scenarioId === '03_hang'
+              ? 'Kernel frozen — awaiting i6300esb hardware watchdog reset…'
+              : 'Self-test failed — commit vetoed; awaiting watchdog reset…',
+        };
+      }
+      if (p.kind === 'trial_boot') {
+        return {
+          tone: 'running',
+          icon: 'spin',
+          text:
+            props.state.boot_pipeline.stage === 'verify'
+              ? `Slot ${run.targetSlot} booted — running one-shot health verification…`
+              : `Booting Slot ${run.targetSlot} under hardware watchdog…`,
+        };
+      }
+      return { tone: 'running', icon: 'spin', text: 'Verifying Ed25519 signature and epoch floor on target…' };
+    }
+
+    const oc = currentOutcome();
+    if (oc) {
+      return {
+        tone: oc.kind,
+        icon: oc.kind === 'ok' ? 'ok' : 'warn',
+        text: oc.text,
+      };
+    }
+
+    return { tone: 'idle', icon: 'none', text: selected().whatToWatch };
+  };
+
+  const commonDisabledReason = (): string | undefined => {
+    if (props.activeRun) {
+      if (props.activeRun.scenarioId === props.selectedId) {
+        return undefined;
+      }
       const other = SCENARIOS.find((s) => s.id === props.activeRun?.scenarioId);
       return `Step ${other?.num ?? ''} is running on the VM — wait for it to finish.`;
     }
     if (vmPowerCut() && props.selectedId !== '05_powercut') {
-      return 'VM power is currently cut. Click Power On in the top bar or finish Step 05.';
+      return 'VM power is cut — click Power On in the top bar or recover in Step 05.';
     }
     if (!vmOnline() && !vmPowerCut()) {
-      return 'Waiting for live QNX virtual machine to come online...';
+      return 'Waiting for live QNX virtual machine to come online.';
     }
-    if (props.selectedId === '01_update' && !safeUpdate().available) {
-      return 'Both v2.0.0 (A→B) and v3.0.0 (B→A) roundtrip updates completed. Click Reset to replay from v1.0.0.';
+    if (props.busy) {
+      return 'Action in progress — wait a moment.';
     }
-    if (props.selectedId === '02_security' && minEpoch() < 2) {
-      return 'Complete Step 01 first to raise the version floor above v1.0.0, or test Forged Signature now.';
-    }
-    return 'Ready — click above to execute this test live on QNX.';
+    return undefined;
   };
 
-  const completedCount = () =>
-    SCENARIOS.reduce((acc, s) => acc + (props.completedIds[s.id] ? 1 : 0), 0);
-
-  const proofTone = () => {
-    if (isRunningSelected()) {
-      return props.activeRun?.stage === 'power_cut' ? 'proof-danger' : 'proof-running';
+  const safeUpdateTooltip = (): string | undefined => {
+    if (!safeUpdate().available && !isRunningSelected()) {
+      return 'Both v2.0.0 (A→B) and v3.0.0 (B→A) installed. Click Reset in the top bar to replay from v1.0.0.';
     }
-    const oc = currentOutcome();
-    if (oc?.kind === 'ok') return 'proof-ok';
-    if (oc?.kind === 'warn') return 'proof-warn';
-    if (oc?.kind === 'danger') return 'proof-danger';
-    return 'proof-idle';
+    return commonDisabledReason();
+  };
+
+  const downgradeTooltip = (): string | undefined => {
+    const base = commonDisabledReason();
+    if (base) return base;
+    if (minEpoch() < 2) {
+      return 'Complete Step 01 first to raise the security version floor above v1.0.0.';
+    }
+    return undefined;
+  };
+
+  const nextSpec = (): ScenarioSpec | null => {
+    const nextId = selected().nextId;
+    if (!nextId) return null;
+    return SCENARIOS.find((s) => s.id === nextId) ?? null;
   };
 
   return (
     <section class="control-deck" aria-label="Guided interactive tests">
-      {/* Left 50% — aligns with Slot A vertical seam */}
-      <div class="deck-brief-col">
+      {/* Row 1: Unified step tabs + verification progress */}
+      <div class="deck-top-row">
         <nav class="step-tabs" aria-label="Walkthrough steps">
           <For each={SCENARIOS}>
             {(sc) => {
@@ -154,155 +211,159 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
           </For>
         </nav>
 
-        <div class="brief-body">
-          <div class="brief-top-row">
-            <span class="brief-kicker">STEP {selected().num} OF 05</span>
-            <span class="brief-progress">{completedCount()} / 5 VERIFIED</span>
-          </div>
-          <h2 class="brief-title">{selected().title}</h2>
-          <p class="brief-desc">{selected().whatItTests}</p>
-        </div>
+        <span class="deck-progress mono">
+          {completedCount()} / 5 verified
+        </span>
       </div>
 
-      {/* Right 50% — aligns with Slot B vertical seam */}
-      <div class="deck-action-col">
-        <div class="watch-cue">
-          <span class="watch-tag">WATCH ABOVE</span>
-          <span class="watch-text">{selected().whatToWatch}</span>
+      {/* Row 2: Unified narrative + inline cue/verdict (left) & compact semantic actions (right) */}
+      <div class="deck-main-row">
+        <div class="deck-copy">
+          <h2 class="brief-title">{selected().title}</h2>
+          <p class="brief-desc">{selected().whatItTests}</p>
+          <p class={`deck-cue cue-${inlineCue().tone}`} aria-live="polite">
+            {inlineCue().icon === 'spin' ? (
+              <Loader2 size={13} class="cue-icon spin" />
+            ) : inlineCue().icon === 'power' ? (
+              <ZapOff size={13} class="cue-icon" />
+            ) : inlineCue().icon === 'ok' ? (
+              <CheckCircle2 size={13} class="cue-icon" />
+            ) : inlineCue().icon === 'warn' ? (
+              <AlertTriangle size={13} class="cue-icon" />
+            ) : (
+              <span class="watch-tag">Watch:</span>
+            )}
+            <span class="cue-text">{inlineCue().text}</span>
+          </p>
         </div>
 
-        <div class="cta-slot">
+        <div class="deck-actions">
           {selected().id === '01_update' && (
-            <button
-              type="button"
-              class="cta-btn cta-ink"
-              disabled={!canLaunchOta() || !safeUpdate().available}
-              onClick={props.onRunSafeUpdate}
-            >
-              <Play size={14} />
-              <span>
-                {safeUpdate().available
-                  ? `Install ${safeUpdate().version} to Slot ${safeUpdate().targetSlot}`
-                  : 'All Releases Installed (Click Reset to Replay)'}
-              </span>
-            </button>
+            <span class="cta-tip-wrap" data-tooltip={safeUpdateTooltip()}>
+              <button
+                type="button"
+                class={`cta-btn cta-ok ${isRunningSelected() ? 'is-running' : ''}`}
+                disabled={!canLaunchOta() || !safeUpdate().available}
+                onClick={props.onRunSafeUpdate}
+              >
+                {isRunningSelected() ? <Loader2 size={14} class="spin" /> : <Play size={14} />}
+                <span>
+                  {isRunningSelected()
+                    ? liveButtonLabel()
+                    : safeUpdate().available
+                      ? `Install ${safeUpdate().version} → Slot ${safeUpdate().targetSlot}`
+                      : 'All Releases Installed'}
+                </span>
+              </button>
+            </span>
           )}
 
           {selected().id === '02_security' && (
-            <div class="cta-pair">
-              <button
-                type="button"
-                class={`cta-btn cta-ink ${props.securityChecks.forged ? 'is-verified' : ''}`}
-                disabled={!canLaunchOta()}
-                onClick={props.onRunForgedSig}
-              >
-                {props.securityChecks.forged ? <CheckCircle2 size={14} /> : <ShieldAlert size={14} />}
-                <span>Forged Signature</span>
-              </button>
-              <button
-                type="button"
-                class={`cta-btn cta-outline ${props.securityChecks.downgrade ? 'is-verified' : ''}`}
-                disabled={!canLaunchOta() || minEpoch() < 2}
-                onClick={props.onRunDowngrade}
-                title={
-                  minEpoch() < 2
-                    ? 'Complete Step 01 first to advance the version floor above v1.0.0'
-                    : 'Attempt to downgrade to older v1.0.0 release'
-                }
-              >
-                {props.securityChecks.downgrade ? <CheckCircle2 size={14} /> : <ShieldCheck size={14} />}
-                <span>Old v1.0.0 Downgrade</span>
-              </button>
-            </div>
+            <>
+              <span class="cta-tip-wrap" data-tooltip={commonDisabledReason()}>
+                <button
+                  type="button"
+                  class={`cta-btn cta-warn ${props.securityChecks.forged ? 'is-verified' : ''}`}
+                  disabled={!canLaunchOta()}
+                  onClick={props.onRunForgedSig}
+                >
+                  {props.securityChecks.forged ? <CheckCircle2 size={14} /> : <ShieldAlert size={14} />}
+                  <span>Forged Signature</span>
+                </button>
+              </span>
+              <span class="cta-tip-wrap" data-tooltip={downgradeTooltip()}>
+                <button
+                  type="button"
+                  class={`cta-btn cta-tonal ${props.securityChecks.downgrade ? 'is-verified' : ''}`}
+                  disabled={!canLaunchOta() || minEpoch() < 2}
+                  onClick={props.onRunDowngrade}
+                >
+                  {props.securityChecks.downgrade ? <CheckCircle2 size={14} /> : <ShieldCheck size={14} />}
+                  <span>Old v1.0.0 Downgrade</span>
+                </button>
+              </span>
+            </>
           )}
 
           {selected().id === '03_hang' && (
-            <button
-              type="button"
-              class="cta-btn cta-danger"
-              disabled={!canLaunchOta()}
-              onClick={props.onRunHang}
-            >
-              <AlertTriangle size={14} />
-              <span>Deploy Hanging Kernel to Slot {standbySlot()}</span>
-            </button>
+            <span class="cta-tip-wrap" data-tooltip={commonDisabledReason()}>
+              <button
+                type="button"
+                class={`cta-btn cta-danger ${isRunningSelected() ? 'is-running' : ''}`}
+                disabled={!canLaunchOta()}
+                onClick={props.onRunHang}
+              >
+                {isRunningSelected() ? <Loader2 size={14} class="spin" /> : <AlertTriangle size={14} />}
+                <span>
+                  {isRunningSelected()
+                    ? liveButtonLabel()
+                    : `Deploy Hanging Kernel → Slot ${standbySlot()}`}
+                </span>
+              </button>
+            </span>
           )}
 
           {selected().id === '04_selftest' && (
-            <button
-              type="button"
-              class="cta-btn cta-danger"
-              disabled={!canLaunchOta()}
-              onClick={props.onRunBadCheck}
-            >
-              <AlertTriangle size={14} />
-              <span>Deploy Broken Self-Test to Slot {standbySlot()}</span>
-            </button>
+            <span class="cta-tip-wrap" data-tooltip={commonDisabledReason()}>
+              <button
+                type="button"
+                class={`cta-btn cta-danger ${isRunningSelected() ? 'is-running' : ''}`}
+                disabled={!canLaunchOta()}
+                onClick={props.onRunBadCheck}
+              >
+                {isRunningSelected() ? <Loader2 size={14} class="spin" /> : <AlertTriangle size={14} />}
+                <span>
+                  {isRunningSelected()
+                    ? liveButtonLabel()
+                    : `Deploy Broken Self-Test → Slot ${standbySlot()}`}
+                </span>
+              </button>
+            </span>
           )}
 
           {selected().id === '05_powercut' &&
             (vmPowerCut() ? (
-              <button
-                type="button"
-                class="cta-btn cta-recover"
-                disabled={props.busy}
-                onClick={props.onColdBoot}
-              >
-                <Power size={14} />
-                <span>Power Back On — Cold Boot Recovery</span>
-              </button>
+              <span class="cta-tip-wrap" data-tooltip={props.busy ? 'Booting QNX target…' : undefined}>
+                <button
+                  type="button"
+                  class="cta-btn cta-ok"
+                  disabled={props.busy}
+                  onClick={props.onColdBoot}
+                >
+                  <Power size={14} />
+                  <span>Power Back On</span>
+                </button>
+              </span>
             ) : (
-              <button
-                type="button"
-                class="cta-btn cta-danger"
-                disabled={!canLaunchOta()}
-                onClick={props.onRunPowerCut}
-              >
-                <ZapOff size={14} />
-                <span>Flash Slot {standbySlot()} &amp; Pull Plug at 6 MiB</span>
-              </button>
+              <span class="cta-tip-wrap" data-tooltip={commonDisabledReason()}>
+                <button
+                  type="button"
+                  class={`cta-btn cta-danger ${isRunningSelected() ? 'is-running' : ''}`}
+                  disabled={!canLaunchOta()}
+                  onClick={props.onRunPowerCut}
+                >
+                  {isRunningSelected() ? <Loader2 size={14} class="spin" /> : <ZapOff size={14} />}
+                  <span>
+                    {isRunningSelected()
+                      ? liveButtonLabel()
+                      : `Flash Slot ${standbySlot()} & Pull Plug`}
+                  </span>
+                </button>
+              </span>
             ))}
-        </div>
 
-        {/* Fixed 54px proof bar — ALWAYS present, strictly 0px layout shift */}
-        <div class={`proof-bar ${proofTone()}`} aria-live="polite">
-          <div class="proof-main">
-            {isRunningSelected() ? (
-              <>
-                {props.activeRun?.stage === 'power_cut' ? (
-                  <ZapOff size={14} class="proof-icon" />
-                ) : (
-                  <Loader2 size={14} class="proof-icon spin" />
-                )}
-                <span class="proof-text">{liveRunMessage()}</span>
-              </>
-            ) : currentOutcome() ? (
-              <>
-                {currentOutcome()?.kind === 'ok' ? (
-                  <CheckCircle2 size={14} class="proof-icon" />
-                ) : (
-                  <AlertTriangle size={14} class="proof-icon" />
-                )}
-                <span class="proof-text">{currentOutcome()?.text ?? ''}</span>
-              </>
-            ) : (
-              <span class="proof-text">{idleHint()}</span>
+          <Show when={!isRunningSelected() && props.completedIds[selected().id] && nextSpec()}>
+            {(next) => (
+              <button
+                type="button"
+                class="cta-btn cta-next"
+                onClick={() => props.onSelect(next().id)}
+              >
+                <span>Next: {next().tabLabel}</span>
+                <ArrowRight size={14} />
+              </button>
             )}
-          </div>
-
-          {!isRunningSelected() && props.completedIds[selected().id] && selected().nextId && (
-            <button
-              type="button"
-              class="next-btn"
-              onClick={() => {
-                const next = selected().nextId;
-                if (next) props.onSelect(next);
-              }}
-            >
-              <span>Next Step</span>
-              <ArrowRight size={13} />
-            </button>
-          )}
+          </Show>
         </div>
       </div>
     </section>

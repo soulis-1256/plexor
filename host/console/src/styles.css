@@ -25,8 +25,15 @@
   --deck-bg: color-mix(in srgb, var(--ink) 2.8%, var(--paper));
   --backdrop: rgba(20, 19, 16, 0.24);
   --sheet-shadow: 0 24px 60px rgba(20, 19, 16, 0.16), 0 4px 16px rgba(20, 19, 16, 0.08);
+  --toast-shadow: 0 12px 32px rgba(20, 19, 16, 0.14), 0 2px 8px rgba(20, 19, 16, 0.06);
+  --tab-track-bg: #F2F0E9;
   --tab-active-bg: #FFFFFF;
-  --tab-active-shadow: 0 1px 3px rgba(20, 19, 16, 0.09), 0 1px 1px rgba(20, 19, 16, 0.04);
+  --tab-active-border: transparent;
+  --tab-active-shadow: 0 1px 3px rgba(20, 19, 16, 0.08), 0 1px 1px rgba(20, 19, 16, 0.04);
+  --pill-bg: #FFFFFF;
+  --pill-border: rgba(20, 19, 16, 0.12);
+  --tooltip-bg: #1F1E1A;
+  --tooltip-ink: #F5F3EC;
 
   --font-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
@@ -55,8 +62,15 @@
     --deck-bg: color-mix(in srgb, var(--ink) 3.2%, var(--paper));
     --backdrop: rgba(8, 8, 6, 0.56);
     --sheet-shadow: 0 24px 64px rgba(0, 0, 0, 0.56), 0 6px 20px rgba(0, 0, 0, 0.32);
+    --toast-shadow: 0 14px 36px rgba(0, 0, 0, 0.52), 0 3px 10px rgba(0, 0, 0, 0.28);
+    --tab-track-bg: #1D1C18;
     --tab-active-bg: #2E2D27;
-    --tab-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.34);
+    --tab-active-border: transparent;
+    --tab-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+    --pill-bg: #2C2B25;
+    --pill-border: rgba(241, 239, 232, 0.14);
+    --tooltip-bg: #2E2D27;
+    --tooltip-ink: #F1EFE8;
   }
 }
 
@@ -149,7 +163,7 @@ select:focus-visible {
 
 .editorial-main {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) 222px;
+  grid-template-rows: minmax(0, 1fr) 164px;
   min-height: 0;
   overflow: hidden;
 }
@@ -201,7 +215,9 @@ select:focus-visible {
 .mast-status {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
+  width: 142px;
   height: 28px;
   padding: 0 11px;
   margin-right: 4px;
@@ -211,6 +227,7 @@ select:focus-visible {
   font-weight: 600;
   color: var(--ink);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .sig-dot {
@@ -261,6 +278,10 @@ select:focus-visible {
   color: var(--ink);
 }
 
+.mast-btn-power {
+  width: 100px;
+}
+
 .mast-btn-inspector {
   background: color-mix(in srgb, var(--ink) 6%, transparent);
   color: var(--ink);
@@ -278,6 +299,13 @@ select:focus-visible {
 }
 
 .mast-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 4.4ch;
+  height: 19px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--mut);
@@ -731,18 +759,19 @@ select:focus-visible {
   align-items: center;
   gap: 7px;
   padding: 7px 18px;
-  border: 1.5px solid var(--ink);
-  background: var(--ink);
-  color: var(--paper);
+  border: 1px solid var(--pill-border);
+  border-radius: 999px;
+  background: var(--pill-bg);
+  color: var(--ink);
   font: 600 13.5px/1.2 var(--font-sans);
   letter-spacing: 0.01em;
   white-space: nowrap;
-  box-shadow: 0 2px 10px 4px var(--paper);
-  transition: opacity 140ms ease;
+  box-shadow: var(--toast-shadow);
+  transition: background-color 140ms ease, transform 140ms ease;
 }
 
 .ledger-live-btn:hover {
-  opacity: 0.86;
+  background: color-mix(in srgb, var(--ink) 12%, var(--pill-bg));
 }
 
 .ledger-viewport {
@@ -905,27 +934,26 @@ select:focus-visible {
 }
 
 /* ==========================================================================
-   ROW 3: BORDERLESS LOWER CONTROL DECK (TONAL SURFACE, ZERO WIREFRAME WALLS)
+   ROW 3: UNIFIED BORDERLESS LOWER CONTROL DECK (ZERO SHIFT ON TAB SWITCH)
    ========================================================================== */
 
 .control-deck {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: clamp(28px, 4vw, 56px);
-  height: 222px;
-  padding: 16px clamp(20px, 3vw, 44px) 18px;
-  border-top: 1px solid var(--subtle-line);
-  background: var(--deck-bg);
-  overflow: hidden;
-}
-
-.deck-brief-col {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
   gap: 10px;
-  min-height: 0;
-  min-width: 0;
+  height: 164px;
+  padding: 14px clamp(20px, 3vw, 44px) 16px;
+  border-top: 1px solid var(--subtle-line);
+  background: var(--deck-bg);
+  overflow: visible;
+}
+
+.deck-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-shrink: 0;
 }
 
 .step-tabs {
@@ -941,18 +969,19 @@ select:focus-visible {
   display: none;
 }
 
+/* Constant font-weight: 600 prevents ANY horizontal tab shift when switching steps */
 .step-tab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   height: 30px;
-  padding: 0 10px;
+  padding: 0 11px;
   border: 0;
   border-radius: 7px;
   background: transparent;
   color: var(--mut);
-  font: 500 12.5px var(--font-sans);
+  font: 600 12.5px var(--font-sans);
   white-space: nowrap;
   flex-shrink: 0;
   transition: background-color 140ms ease, color 140ms ease;
@@ -964,9 +993,8 @@ select:focus-visible {
 }
 
 .step-tab.is-selected {
-  background: color-mix(in srgb, var(--ink) 11%, transparent);
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
   color: var(--ink);
-  font-weight: 600;
 }
 
 .tab-dot {
@@ -992,40 +1020,39 @@ select:focus-visible {
 .tab-num {
   font-family: var(--font-mono);
   font-size: 11px;
-  opacity: 0.6;
+  opacity: 0.58;
 }
 
-.brief-body {
+.deck-progress {
+  font-size: 12px;
+  color: var(--mut);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.deck-main-row {
   flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 5px;
   min-height: 0;
-}
-
-.brief-top-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.04em;
+  gap: clamp(24px, 3.5vw, 48px);
 }
 
-.brief-kicker {
-  color: var(--acc);
-  font-weight: 600;
-}
-
-.brief-progress {
-  color: var(--mut);
+/* Top-anchored copy column prevents vertical title jump between 2-line and 3-line briefs */
+.deck-copy {
+  flex: 1;
+  min-width: 0;
+  max-width: 760px;
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .brief-title {
   margin: 0;
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.2;
@@ -1036,56 +1063,99 @@ select:focus-visible {
   margin: 0;
   font-size: 13px;
   color: var(--mut);
-  line-height: 1.48;
+  line-height: 1.42;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-/* Right 50%: Inline Watch Cue + Rounded CTA + Borderless Proof Strip */
-.deck-action-col {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) 42px 48px;
-  gap: 10px;
+.deck-cue {
+  margin: 2px 0 0;
+  display: flex;
   align-items: center;
-  min-height: 0;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.35;
   min-width: 0;
 }
 
-.watch-cue {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  font-size: 13px;
-  line-height: 1.45;
-}
-
-.watch-tag {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  color: var(--ink);
-  opacity: 0.72;
+.cue-icon {
   flex-shrink: 0;
 }
 
-.watch-text {
-  color: var(--mut);
+.cue-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.cta-slot {
-  height: 42px;
+.cue-idle {
+  color: color-mix(in srgb, var(--mut) 86%, transparent);
+}
+
+.cue-ok {
+  color: var(--ok);
+  font-weight: 500;
+}
+
+.cue-running,
+.cue-warn {
+  color: var(--warn);
+  font-weight: 500;
+}
+
+.cue-danger {
+  color: var(--bad);
+  font-weight: 500;
+}
+
+.watch-tag {
+  font-weight: 600;
+  color: var(--ink);
+  opacity: 0.78;
+  flex-shrink: 0;
+}
+
+/* Naturally sized action cluster on the right (never awkwardly stretched across half the screen) */
+.deck-actions {
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
-.cta-pair {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  width: 100%;
+.cta-tip-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.cta-tip-wrap[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: calc(100% + 10px);
+  right: 0;
+  width: max-content;
+  max-width: 300px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--tooltip-bg);
+  color: var(--tooltip-ink);
+  border: 1px solid var(--subtle-line);
+  box-shadow: var(--toast-shadow);
+  font: 500 12px/1.4 var(--font-sans);
+  white-space: normal;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 150ms ease, transform 150ms ease;
+  z-index: 34;
+}
+
+.cta-tip-wrap[data-tooltip]:hover::after,
+.cta-tip-wrap[data-tooltip]:focus-within::after {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .cta-btn {
@@ -1093,38 +1163,43 @@ select:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  width: 100%;
   height: 42px;
-  padding: 0 16px;
+  padding: 0 20px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 9px;
   font: 600 13.5px var(--font-sans);
   white-space: nowrap;
   transition: opacity 130ms ease, background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
 }
 
-.cta-ink {
-  background: var(--ink);
-  color: var(--paper);
-}
-
-.cta-ink:hover:not(:disabled) {
-  opacity: 0.88;
-}
-
-.cta-ink:disabled {
+.cta-btn:disabled {
   background: color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--mut);
-  opacity: 0.78;
+  opacity: 0.72;
 }
 
-.cta-outline {
-  background: color-mix(in srgb, var(--ink) 9%, transparent);
-  color: var(--ink);
+.cta-btn.is-running:disabled {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn);
+  opacity: 1;
 }
 
-.cta-outline:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ink) 15%, transparent);
+.cta-ok {
+  background: var(--ok);
+  color: var(--on-ok);
+}
+
+.cta-ok:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.cta-warn {
+  background: var(--warn);
+  color: var(--on-warn);
+}
+
+.cta-warn:hover:not(:disabled) {
+  filter: brightness(1.06);
 }
 
 .cta-danger {
@@ -1133,105 +1208,35 @@ select:focus-visible {
 }
 
 .cta-danger:hover:not(:disabled) {
-  opacity: 0.9;
+  filter: brightness(1.06);
 }
 
-.cta-recover {
+.cta-tonal {
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+  color: var(--ink);
+}
+
+.cta-tonal:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 17%, transparent);
+}
+
+.cta-next {
+  background: color-mix(in srgb, var(--ok) 16%, transparent);
+  color: var(--ok);
+  padding: 0 16px;
+}
+
+.cta-next:hover:not(:disabled) {
   background: var(--ok);
   color: var(--on-ok);
 }
 
-.cta-recover:hover:not(:disabled) {
-  opacity: 0.9;
+.cta-tonal.is-verified {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 55%, transparent);
 }
 
-.cta-btn.is-verified {
-  box-shadow: inset 0 0 0 1.5px var(--ok);
-}
-
-.cta-ink.is-verified svg,
-.cta-outline.is-verified svg {
+.cta-tonal.is-verified svg {
   color: var(--ok);
-}
-
-/* Fixed 48px Borderless Proof Strip — zero layout shift across idle, running, ok, warn, danger */
-.proof-bar {
-  height: 48px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--ink) 4.5%, transparent);
-  font-size: 12.5px;
-  line-height: 1.35;
-  transition: background-color 160ms ease, color 160ms ease;
-}
-
-.proof-bar.proof-idle {
-  color: var(--mut);
-}
-
-.proof-bar.proof-running {
-  background: var(--warn-tint);
-  color: var(--warn);
-}
-
-.proof-bar.proof-ok {
-  background: var(--ok-tint);
-  color: var(--ok);
-}
-
-.proof-bar.proof-warn {
-  background: var(--warn-tint);
-  color: var(--warn);
-}
-
-.proof-bar.proof-danger {
-  background: var(--bad-tint);
-  color: var(--bad);
-}
-
-.proof-main {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-
-.proof-icon {
-  flex-shrink: 0;
-}
-
-.proof-text {
-  font-weight: 500;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.next-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--ok) 15%, transparent);
-  color: var(--ok);
-  font: 600 12px var(--font-sans);
-  flex-shrink: 0;
-  transition: background-color 130ms ease, color 130ms ease;
-}
-
-.next-btn:hover {
-  background: var(--ok);
-  color: var(--on-ok);
 }
 
 /* ==========================================================================
@@ -1324,25 +1329,25 @@ select:focus-visible {
   color: var(--ink);
 }
 
-/* Native segmented control tabs */
+/* Native recessed segmented control tabs — crisp contrast on active thumb */
 .drawer-tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 3px;
+  gap: 4px;
   margin: 0 20px 14px;
-  padding: 3px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--tab-track-bg);
 }
 
 .drawer-tab {
   height: 32px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
   color: var(--mut);
-  font: 500 12.5px var(--font-sans);
-  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+  font: 600 12.5px var(--font-sans);
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
 }
 
 .drawer-tab:hover:not(.is-active) {
@@ -1351,8 +1356,8 @@ select:focus-visible {
 
 .drawer-tab.is-active {
   background: var(--tab-active-bg);
+  border-color: var(--tab-active-border);
   color: var(--ink);
-  font-weight: 600;
   box-shadow: var(--tab-active-shadow);
 }
 
@@ -1774,13 +1779,17 @@ select:focus-visible {
   }
 
   .control-deck {
-    grid-template-columns: 1fr;
-    gap: 20px;
     height: auto;
+    gap: 14px;
   }
 
-  .deck-brief-col {
-    padding-bottom: 14px;
-    border-bottom: 1px solid var(--subtle-line);
+  .deck-main-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+  }
+
+  .deck-actions {
+    flex-wrap: wrap;
   }
 }

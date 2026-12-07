@@ -58,7 +58,7 @@ export function HeaderBar(props: HeaderBarProps) {
 
         <button
           type="button"
-          class="mast-btn"
+          class="mast-btn mast-btn-power"
           disabled={props.busy || (!isOffOrCut() && !isOnline())}
           onClick={() => (isOffOrCut() ? props.onBoot() : props.onReboot())}
           title={isOffOrCut() ? 'Cold-boot QNX target' : 'Clean reboot QNX target'}

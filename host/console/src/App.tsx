@@ -107,9 +107,9 @@ export function App() {
     setRejectionStamps((prev) => [...prev.filter((s) => s.code !== stamp.code), stamp]);
   };
 
-  const markComplete = (id: ScenarioId, outcome: ScenarioOutcome) => {
+  const markComplete = (id: ScenarioId, text: string) => {
     setCompletedIds((prev) => ({ ...prev, [id]: true }));
-    setOutcomes((prev) => ({ ...prev, [id]: outcome }));
+    setOutcomes((prev) => ({ ...prev, [id]: { kind: 'ok', text } }));
   };
 
   const setOutcome = (id: ScenarioId, outcome: ScenarioOutcome) => {
@@ -147,10 +147,10 @@ export function App() {
 
     if (run.scenarioId === '01_update') {
       if (online && tgt && tgt.running_slot !== run.baselineSlot && tgt.meta.state === 'CONFIRMED') {
-        markComplete('01_update', {
-          kind: 'ok',
-          text: `Switched cleanly to Slot ${tgt.running_slot} (v${tgt.version}). Slot ${run.baselineSlot} remains untouched as fallback.`,
-        });
+        markComplete(
+          '01_update',
+          `Switched cleanly to Slot ${tgt.running_slot} (v${tgt.version}). Slot ${run.baselineSlot} remains untouched as fallback.`,
+        );
         setActiveRun(null);
       }
       return;
@@ -162,7 +162,7 @@ export function App() {
           run.scenarioId === '03_hang'
             ? `Hardware watchdog reset the frozen kernel and restored Slot ${tgt.running_slot} (v${tgt.version}) automatically.`
             : `Failed app self-test vetoed commit; watchdog restored Slot ${tgt.running_slot} (v${tgt.version}) automatically.`;
-        markComplete(run.scenarioId, { kind: 'ok', text: msg });
+        markComplete(run.scenarioId, msg);
         setActiveRun(null);
       }
       return;
@@ -172,10 +172,10 @@ export function App() {
       if (run.stage === 'flashing' && vmState === 'power_cut') {
         setActiveRun({ ...run, stage: 'power_cut' });
       } else if (run.stage === 'recovering' && online && tgt) {
-        markComplete('05_powercut', {
-          kind: 'ok',
-          text: `Cold boot recovered straight into untouched Slot ${tgt.running_slot} (v${tgt.version}) — zero data loss.`,
-        });
+        markComplete(
+          '05_powercut',
+          `Cold boot recovered straight into untouched Slot ${tgt.running_slot} (v${tgt.version}) — zero data loss.`,
+        );
         setActiveRun(null);
       }
     }
@@ -238,7 +238,7 @@ export function App() {
       const res = await pushBundle({ bundle_id: plan.bundleId, reboot: true });
       if (!res.ok) {
         setActiveRun(null);
-        setOutcome('01_update', { kind: 'danger', text: res.error ?? 'Update failed to start.' });
+        setOutcome('01_update', { kind: 'danger', text: res.error ?? 'Could not stream update bundle.' });
       }
     } finally {
       setBusy(false);
@@ -261,10 +261,10 @@ export function App() {
           title: 'Tampered update',
           detail: 'Signature mismatch',
         });
-        markComplete('02_security', {
-          kind: 'ok',
-          text: 'Blocked before disk write — forged Ed25519 signature rejected (HTTP 403).',
-        });
+        markComplete(
+          '02_security',
+          'Blocked before disk write — forged Ed25519 signature rejected (HTTP 403).',
+        );
       } else {
         setOutcome('02_security', {
           kind: 'warn',
@@ -288,10 +288,10 @@ export function App() {
           title: 'Downgrade',
           detail: `Below Epoch ${getMinEpoch(state)} floor`,
         });
-        markComplete('02_security', {
-          kind: 'ok',
-          text: 'Downgrade blocked — v1.0.0 is below the active security version floor (HTTP 409).',
-        });
+        markComplete(
+          '02_security',
+          'Downgrade blocked — v1.0.0 is below the active security version floor (HTTP 409).',
+        );
       } else {
         setOutcome('02_security', {
           kind: 'warn',
