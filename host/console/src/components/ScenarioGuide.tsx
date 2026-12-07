@@ -1,4 +1,4 @@
-import { For } from 'solid-js';
+import { For, Show } from 'solid-js';
 import {
   AlertTriangle,
   ArrowRight,
@@ -141,9 +141,11 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                   onClick={() => props.onSelect(sc.id)}
                   aria-current={isSel() ? 'step' : undefined}
                 >
-                  <span class={`tab-dot ${isRun() ? 'dot-run' : isDone() ? 'dot-done' : ''}`}>
-                    {isRun() ? <Loader2 size={10} class="spin" /> : isDone() ? <Check size={10} /> : null}
-                  </span>
+                  <Show when={isRun() || isDone()}>
+                    <span class={`tab-dot ${isRun() ? 'dot-run' : 'dot-done'}`}>
+                      {isRun() ? <Loader2 size={10} class="spin" /> : <Check size={10} />}
+                    </span>
+                  </Show>
                   <span class="tab-num">{sc.num}</span>
                   <span class="tab-name">{sc.tabLabel}</span>
                 </button>

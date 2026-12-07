@@ -32,15 +32,59 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
   const [autoScroll, setAutoScroll] = createSignal(true);
   const [uploadReboot, setUploadReboot] = createSignal(true);
   const [uploadMsg, setUploadMsg] = createSignal<string | null>(null);
+  const [mounted, setMounted] = createSignal(false);
+  const [visible, setVisible] = createSignal(false);
   let serialViewport: HTMLDivElement | undefined;
   let fileInput: HTMLInputElement | undefined;
+  let closeTimer: number | undefined;
+  let enterRaf1 = 0;
+  let enterRaf2 = 0;
+
+  createEffect(() => {
+    const isOpen = props.open;
+    if (closeTimer !== undefined) {
+      window.clearTimeout(closeTimer);
+      closeTimer = undefined;
+    }
+    if (enterRaf1) {
+      cancelAnimationFrame(enterRaf1);
+      enterRaf1 = 0;
+    }
+    if (enterRaf2) {
+      cancelAnimationFrame(enterRaf2);
+      enterRaf2 = 0;
+    }
+
+    if (isOpen) {
+      setMounted(true);
+      // Two frames ensure initial off-screen transform is painted before sliding in
+      enterRaf1 = requestAnimationFrame(() => {
+        enterRaf1 = 0;
+        enterRaf2 = requestAnimationFrame(() => {
+          enterRaf2 = 0;
+          setVisible(true);
+        });
+      });
+    } else if (mounted()) {
+      setVisible(false);
+      closeTimer = window.setTimeout(() => {
+        closeTimer = undefined;
+        setMounted(false);
+      }, 280);
+    }
+  });
 
   onMount(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape' && props.open) props.onClose();
     };
     window.addEventListener('keydown', onKey);
-    onCleanup(() => window.removeEventListener('keydown', onKey));
+    onCleanup(() => {
+      window.removeEventListener('keydown', onKey);
+      if (closeTimer !== undefined) window.clearTimeout(closeTimer);
+      if (enterRaf1) cancelAnimationFrame(enterRaf1);
+      if (enterRaf2) cancelAnimationFrame(enterRaf2);
+    });
   });
 
   const filteredLines = () => {
@@ -51,8 +95,8 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
 
   createEffect(() => {
     const _len = filteredLines().length;
-    if (props.open && tab() === 'serial' && autoScroll() && serialViewport && _len >= 0) {
-      queueMicrotask(() => {
+    if (mounted() && props.open && tab() === 'serial' && autoScroll() && _len >= 0) {
+      requestAnimationFrame(() => {
         if (serialViewport) serialViewport.scrollTop = serialViewport.scrollHeight;
       });
     }
@@ -72,9 +116,19 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
   };
 
   return (
-    <Show when={props.open}>
-      <div class="drawer-backdrop" onClick={props.onClose} />
-      <aside class="inspector-drawer" role="dialog" aria-label="Technical Inspector">
+    <Show when={mounted()}>
+      <div
+        class={`drawer-backdrop ${visible() ? 'is-visible' : ''}`}
+        onClick={props.onClose}
+        aria-hidden="true"
+      />
+      <aside
+        class={`inspector-drawer ${visible() ? 'is-visible' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Technical Inspector"
+        aria-hidden={!visible()}
+      >
         <div class="drawer-header">
           <div>
             <h2 class="drawer-title">Technical Inspector</h2>
@@ -130,12 +184,14 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                 ))}
               </div>
               <div class="serial-tools">
-                <label class="autoscroll-chk">
+                <label class="native-toggle">
                   <input
                     type="checkbox"
+                    class="toggle-input"
                     checked={autoScroll()}
                     onChange={(e) => setAutoScroll(e.currentTarget.checked)}
                   />
+                  <span class="toggle-track" aria-hidden="true" />
                   <span>Follow</span>
                 </label>
                 <button type="button" class="mini-btn" onClick={props.onClearSerial}>
@@ -312,12 +368,14 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                     <Upload size={14} />
                     <span>Choose .qgb File</span>
                   </button>
-                  <label class="autoscroll-chk">
+                  <label class="native-toggle">
                     <input
                       type="checkbox"
+                      class="toggle-input"
                       checked={uploadReboot()}
                       onChange={(e) => setUploadReboot(e.currentTarget.checked)}
                     />
+                    <span class="toggle-track" aria-hidden="true" />
                     <span>Reboot after staging</span>
                   </label>
                 </div>
