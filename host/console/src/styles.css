@@ -260,7 +260,7 @@ select:focus-visible {
 }
 
 /* ==========================================================================
-   ROW 2: DESIGN 1 — DISK STRIP + METRICS + LYRICS LEDGER
+   ROW 2: DESIGN 1 — DISK STRIP + METRICS + EVENT LEDGER
    ========================================================================== */
 
 .stage-d1 {
@@ -673,40 +673,58 @@ select:focus-visible {
   margin-top: 1px;
 }
 
-/* --- Row 2.3: Lyrics-Style Interactive Ledger (NO SCROLLBAR) --- */
+/* --- Row 2.3: Live Interactive Event Ledger (NO SCROLLBAR) --- */
 
-.lyrics-ledger {
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.event-ledger {
   position: relative;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* Bleed row padding into stage margin so text stays flush with the disk strip above */
+  margin-inline: -6px;
 }
 
-.lyrics-live-btn {
+.ledger-live-btn {
   position: absolute;
-  top: 2px;
-  right: 0;
+  top: -6px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 5;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 11px;
+  gap: 7px;
+  padding: 7px 18px;
   border: 1.5px solid var(--ink);
   background: var(--ink);
   color: var(--paper);
-  font: 600 12px var(--font-sans);
+  font: 600 13.5px/1.2 var(--font-sans);
+  letter-spacing: 0.01em;
   white-space: nowrap;
+  box-shadow: 0 2px 10px 4px var(--paper);
   transition: opacity 140ms ease;
 }
 
-.lyrics-live-btn:hover {
+.ledger-live-btn:hover {
   opacity: 0.86;
 }
 
-.lyrics-viewport {
+.ledger-viewport {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: auto;
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
@@ -714,70 +732,70 @@ select:focus-visible {
   -ms-overflow-style: none;
   -webkit-mask-image: linear-gradient(
     to bottom,
-    transparent 0%,
-    rgba(0, 0, 0, 0.5) 18%,
-    #000 38%,
-    #000 100%
+    rgba(0, 0, 0, var(--fade-top-alpha, 1)) 0px,
+    #000 min(40px, 24%),
+    #000 calc(100% - min(28px, 16%)),
+    rgba(0, 0, 0, var(--fade-bot-alpha, 1)) 100%
   );
   mask-image: linear-gradient(
     to bottom,
-    transparent 0%,
-    rgba(0, 0, 0, 0.5) 18%,
-    #000 38%,
-    #000 100%
+    rgba(0, 0, 0, var(--fade-top-alpha, 1)) 0px,
+    #000 min(40px, 24%),
+    #000 calc(100% - min(28px, 16%)),
+    rgba(0, 0, 0, var(--fade-bot-alpha, 1)) 100%
   );
 }
 
-.lyrics-viewport::-webkit-scrollbar {
+.ledger-viewport::-webkit-scrollbar {
   display: none;
 }
 
-.lyrics-viewport.is-at-top {
-  -webkit-mask-image: none;
-  mask-image: none;
-}
-
-.lyrics-viewport.is-browsing:not(.is-at-top) {
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    transparent 0%,
-    rgba(0, 0, 0, 0.78) 10%,
-    #000 22%,
-    #000 100%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    transparent 0%,
-    rgba(0, 0, 0, 0.78) 10%,
-    #000 22%,
-    #000 100%
-  );
-}
-
-.lyrics-track {
+.ledger-track {
   margin-top: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 20px 0 4px;
+  gap: 4px;
+  /* 40px top gutter keeps Row 0 cleanly below the centered live button; 12px bottom clears descenders */
+  padding: 40px 0 12px;
 }
 
-.lyric-row {
+.ledger-row {
+  --row-tone: var(--ink);
   appearance: none;
   border: 0;
   background: transparent;
   text-align: left;
   width: 100%;
-  padding: 4px 0;
+  padding: 5px 6px;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 20px;
   color: var(--ink);
-  transition: opacity 180ms ease;
+  transition: opacity 160ms ease;
 }
 
-.lyric-body {
+.ledger-row.tone-ok {
+  --row-tone: var(--ok);
+}
+
+.ledger-row.tone-warn {
+  --row-tone: var(--warn);
+}
+
+.ledger-row.tone-error {
+  --row-tone: var(--bad);
+}
+
+.ledger-row.tone-accent {
+  --row-tone: var(--acc);
+}
+
+.ledger-row.tone-info {
+  --row-tone: var(--ink);
+}
+
+.ledger-body {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -785,119 +803,80 @@ select:focus-visible {
   flex: 1;
 }
 
-.lyric-title {
+.ledger-title {
   font-size: clamp(14.5px, 1.35vw, 17px);
   font-weight: 600;
   letter-spacing: -0.015em;
-  line-height: 1.25;
-  color: var(--ink);
-  transition: color 180ms ease;
+  line-height: 1.28;
+  color: var(--row-tone);
+  transition: color 160ms ease;
 }
 
-.lyric-detail {
+.ledger-detail {
   font-size: 13px;
   color: var(--mut);
   line-height: 1.35;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-.lyric-ts {
-  font-size: 11.5px;
-  color: var(--mut);
+.ledger-ts {
+  font-size: 14px;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--ink) 72%, var(--mut));
   flex-shrink: 0;
 }
 
-/* Progressive lyrics dimming in live mode */
-.lyric-row.dim-1 {
-  opacity: 0.44;
+/* Crisp two-level hierarchy in live mode: only the active live entry is 100%, all history uniform */
+.ledger-viewport .ledger-row {
+  opacity: 0.45;
 }
 
-.lyric-row.dim-2 {
-  opacity: 0.27;
-}
-
-.lyric-row.dim-far {
-  opacity: 0.16;
-}
-
-.lyric-row:hover {
-  opacity: 0.92;
-}
-
-/* Normal comfortable legibility while scrolling through history */
-.lyrics-viewport.is-browsing .lyric-row.dim-1 {
-  opacity: 0.68;
-}
-
-.lyrics-viewport.is-browsing .lyric-row.dim-2 {
-  opacity: 0.52;
-}
-
-.lyrics-viewport.is-browsing .lyric-row.dim-far {
-  opacity: 0.38;
-}
-
-.lyrics-viewport.is-browsing .lyric-row.is-scroll-focal {
+.ledger-viewport .ledger-row.is-latest {
   opacity: 1;
 }
 
-.lyrics-viewport.is-browsing .lyric-row.is-scroll-focal .lyric-title {
-  font-weight: 700;
+/* Uniform comfortable legibility when scrolling freely through history */
+.ledger-viewport.is-browsing .ledger-row {
+  opacity: 0.84;
 }
 
-.lyrics-viewport.is-browsing .lyric-row.is-scroll-focal .lyric-detail {
-  white-space: normal;
+/* Explicit click/keyboard selection: only the selected row pops at 100%, all others uniform */
+.ledger-viewport.has-selection .ledger-row {
+  opacity: 0.42;
 }
 
-/* Fully rendered bottom / focused entry — matches Design 1's verdict scale */
-.lyric-row.is-expanded {
+.ledger-viewport.has-selection .ledger-row.is-selected {
   opacity: 1;
-  padding: 8px 0 2px;
 }
 
-.lyric-row.is-expanded .lyric-title {
-  font-size: clamp(22px, 3.2vw, 38px);
+/* Hover lifts opacity cleanly in every mode (no box fill or borders) */
+.ledger-viewport .ledger-row:hover,
+.ledger-viewport.is-browsing .ledger-row:hover,
+.ledger-viewport.has-selection .ledger-row:hover {
+  opacity: 1;
+}
+
+/* Monumental verdict typography on the latest entry — height stays invariant during scroll */
+.ledger-row.is-latest {
+  padding: 8px 6px 6px;
+}
+
+.ledger-row.is-latest .ledger-title {
+  font-size: clamp(22px, 3vw, 36px);
   font-weight: 700;
   letter-spacing: -0.025em;
-  line-height: 1.08;
+  line-height: 1.14;
 }
 
-.lyric-row.is-expanded .lyric-detail {
+.ledger-row.is-latest .ledger-detail {
   font-size: 14px;
-  white-space: normal;
   margin-top: 3px;
 }
 
-.lyric-row.is-expanded .lyric-ts {
-  font-size: 12px;
-}
-
-/* Semantic accent colors on focused / active rows */
-.lyric-row.tone-ok.is-expanded .lyric-title,
-.lyric-row.tone-ok.is-scroll-focal .lyric-title {
-  color: var(--ok);
-}
-
-.lyric-row.tone-warn.is-expanded .lyric-title,
-.lyric-row.tone-warn.is-scroll-focal .lyric-title {
-  color: var(--warn);
-}
-
-.lyric-row.tone-error.is-expanded .lyric-title,
-.lyric-row.tone-error.is-scroll-focal .lyric-title {
-  color: var(--bad);
-}
-
-.lyric-row.tone-accent.is-expanded .lyric-title,
-.lyric-row.tone-accent.is-scroll-focal .lyric-title {
-  color: var(--acc);
-}
-
-.lyric-row.tone-info.is-expanded .lyric-title,
-.lyric-row.tone-info.is-scroll-focal .lyric-title {
-  color: var(--ink);
+.ledger-row.is-latest .ledger-ts {
+  font-size: 16px;
+  font-weight: 600;
 }
 
 /* ==========================================================================
@@ -1623,7 +1602,7 @@ select:focus-visible {
     overflow: visible;
   }
 
-  .lyrics-viewport {
+  .ledger-viewport {
     max-height: 220px;
   }
 

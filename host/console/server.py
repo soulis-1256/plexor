@@ -195,6 +195,7 @@ class MissionControlController:
         self._hang_event_logged = False
         self._meta_recovery_logged = False
         self._trial_committed = False
+        self._self_test_event_id: int | None = None
         self._last_boot_reason = "cold"
 
         self._transfer: dict[str, Any] = {
@@ -265,7 +266,7 @@ class MissionControlController:
         with self._lock:
             self._disk_meta = meta
 
-    def _record_event(self, level: str, title: str, detail: str) -> None:
+    def _record_event(self, level: str, title: str, detail: str) -> int:
         with self._lock:
             self._event_seq += 1
             ev = {
@@ -278,6 +279,14 @@ class MissionControlController:
             self._events.insert(0, ev)
             if len(self._events) > 80:
                 self._events = self._events[:80]
+            return self._event_seq
+
+    def _update_event_detail(self, event_id: int, detail: str) -> None:
+        with self._lock:
+            for idx, ev in enumerate(self._events):
+                if ev["id"] == event_id:
+                    self._events[idx] = {**ev, "detail": detail}
+                    return
 
     def _append_serial(self, text: str) -> dict[str, Any]:
         cleaned = ANSI_RE.sub("", text).replace("\r", "")
@@ -426,6 +435,7 @@ class MissionControlController:
             self._hang_event_logged = False
             self._meta_recovery_logged = False
             self._trial_committed = False
+            self._self_test_event_id = None
             self._last_boot_reason = "power_cut_recovery" if was_power_cut else "cold"
 
             line = self._append_serial(
@@ -537,6 +547,7 @@ class MissionControlController:
             self._hang_event_logged = False
             self._meta_recovery_logged = False
             self._trial_committed = False
+            self._self_test_event_id = None
             self._last_boot_reason = "cold"
             self._ensure_working_disk(reset=True)
 
@@ -571,6 +582,7 @@ class MissionControlController:
             self._hang_event_logged = False
             self._meta_recovery_logged = False
             self._trial_committed = False
+            self._self_test_event_id = None
             self._last_boot_reason = "reboot"
             line = self._append_serial("[CONSOLE] Triggered clean QNX sysmgr_reboot() via POST /reboot")
             self._record_event("info", "Clean reboot", "Triggered QNX sysmgr_reboot() via POST /reboot")
@@ -908,6 +920,7 @@ class MissionControlController:
                 self._hang_event_logged = False
                 self._meta_recovery_logged = False
                 self._trial_committed = False
+                self._self_test_event_id = None
                 self._last_boot_reason = "ota_trial"
                 bp_fresh = self._fresh_boot_pipeline("ovmf")
                 bp_fresh["booting_slot"] = staged_slot
@@ -948,6 +961,7 @@ class MissionControlController:
                 self._target_status = None
                 self._hang_event_logged = False
                 self._trial_committed = False
+                self._self_test_event_id = None
                 fresh = self._fresh_boot_pipeline("uefi")
                 fresh["booting_slot"] = prev_slot
                 fresh["boot_mode"] = prev_mode
@@ -1046,8 +1060,9 @@ class MissionControlController:
             elif "[qguard-verify] Starting one-shot boot verification" in text:
                 bp["stage"] = "verify"
                 bp["checks"] = []
+                self._self_test_event_id = None
                 if bp["boot_mode"] == "TRIAL":
-                    self._record_event(
+                    self._self_test_event_id = self._record_event(
                         "info",
                         "Self-test runs",
                         "One-shot qguard-verify validating mounts, network & checks.d hooks",
@@ -1062,6 +1077,13 @@ class MissionControlController:
                         "name": chk_name,
                         "status": "pass" if chk_ok else "fail",
                     })
+                    if self._self_test_event_id is not None:
+                        passed = sum(1 for c in bp["checks"] if c["status"] == "pass")
+                        total = len(bp["checks"])
+                        self._update_event_detail(
+                            self._self_test_event_id,
+                            f"qguard-verify · {passed} of {total} checks passed",
+                        )
                     if not chk_ok:
                         self._record_event(
                             "error",

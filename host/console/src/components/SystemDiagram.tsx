@@ -1,8 +1,8 @@
-import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { formatBytes } from '../api';
 import { deriveConsolePhase, epochToVersion } from '../scenarios';
 import type { ConsoleSnapshot, RejectionStamp, SlotName } from '../types';
-import { LyricsLedger } from './LyricsLedger';
+import { EventLedger } from './EventLedger';
 
 interface SystemDiagramProps {
   state: ConsoleSnapshot;
@@ -34,6 +34,15 @@ function formatMiBCompact(bytes: number): string {
 
 export function SystemDiagram(props: SystemDiagramProps) {
   const [nowMs, setNowMs] = createSignal(Date.now());
+  const [clockOffsetMs, setClockOffsetMs] = createSignal(0);
+
+  // Track server-vs-browser clock skew so WDT countdown stays aligned across containers/VMs
+  createEffect(() => {
+    const srv = props.state.server_now_ms;
+    if (srv > 0) {
+      setClockOffsetMs(srv - Date.now());
+    }
+  });
 
   createEffect(() => {
     if (!props.state.boot_pipeline.wdt_armed) return;
@@ -55,11 +64,18 @@ export function SystemDiagram(props: SystemDiagramProps) {
   const wdtCountdown = () => {
     const p = bp();
     if (!p.wdt_armed || !p.wdt_armed_at_ms || p.wdt_window_sec <= 0) return null;
-    const elapsed = Math.max(0, (nowMs() - p.wdt_armed_at_ms) / 1000);
+    const syncedNow = nowMs() + clockOffsetMs();
+    const elapsed = Math.max(0, (syncedNow - p.wdt_armed_at_ms) / 1000);
     const rem = Math.max(0, p.wdt_window_sec - elapsed);
     const pct = Math.max(0, Math.min(100, (rem / p.wdt_window_sec) * 100));
     return { rem, windowSec: p.wdt_window_sec, pct, critical: rem <= 2.5 };
   };
+
+  // Quantize to 0.1s so the ledger only updates its text at ~10Hz instead of 60Hz
+  const wdtLedgerSec = createMemo<number | null>(() => {
+    const cd = wdtCountdown();
+    return cd ? Math.round(cd.rem * 10) / 10 : null;
+  });
 
   // Which slot UEFI currently points to (confirmed active, or trial slot during trial/fault)
   const bootPointer = () => {
@@ -499,10 +515,10 @@ export function SystemDiagram(props: SystemDiagramProps) {
         </Show>
       </div>
 
-      {/* Row 3: Lyrics-Style Interactive Event Ledger */}
-      <LyricsLedger
+      {/* Row 3: Live Interactive Event Ledger */}
+      <EventLedger
         state={props.state}
-        wdtRemainingSec={wdtCountdown()?.rem ?? null}
+        wdtRemainingSec={wdtLedgerSec()}
       />
     </section>
   );
