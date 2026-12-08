@@ -292,67 +292,95 @@ export function SystemDiagram(props: SystemDiagramProps) {
     };
   };
 
-  // Telemetry metrics row
-  const spareWriteStat = () => {
+  // Telemetry metrics aligned 1-to-1 beneath UEFI (Watchdog), Slot A, and Slot B
+  const slotWriteStat = (slot: SlotName) => {
     const ph = phase();
     const tr = transfer();
     const st = stain();
-    const spareSlot: SlotName = ph.activeSlot === 'A' ? 'B' : 'A';
+    const isActive = ph.activeSlot === slot;
 
-    if (ph.kind === 'writing' && ph.writingSlot) {
+    if (ph.kind === 'writing' && ph.writingSlot === slot) {
       return {
         val: formatMiBCompact(tr.bytes_written),
-        caption: `written to spare Slot ${ph.writingSlot}`,
+        caption: `writing update to Slot ${slot}`,
         tone: 'acc' as const,
+        rule: 'acc' as const,
       };
     }
-    if (ph.kind === 'power_cut' && st.slot) {
+    if (ph.kind === 'power_cut' && st.slot === slot) {
       return {
         val: formatMiBCompact(st.bytes_written),
-        caption: `cut mid-write on Slot ${st.slot}`,
+        caption: `cut mid-write on Slot ${slot}`,
         tone: 'bad' as const,
+        rule: 'bad' as const,
       };
     }
-    if ((ph.kind === 'trial_boot' || ph.kind === 'boot_fault' || ph.kind === 'rollback') && tr.bytes_written > 0 && tr.target_slot) {
+    if (
+      (ph.kind === 'trial_boot' || ph.kind === 'boot_fault' || ph.kind === 'rollback') &&
+      tr.bytes_written > 0 &&
+      tr.target_slot === slot
+    ) {
+      const tone = ph.kind === 'boot_fault' ? ('bad' as const) : ('warn' as const);
       return {
         val: formatMiBCompact(tr.bytes_written),
-        caption: `written to trial Slot ${tr.target_slot}`,
-        tone: ph.kind === 'boot_fault' ? ('bad' as const) : ('warn' as const),
+        caption: `written to trial Slot ${slot}`,
+        tone,
+        rule: tone,
       };
     }
-    if (st.slot === spareSlot && st.bytes_written > 0) {
+    if (isActive) {
+      const caption =
+        ph.kind === 'power_cut'
+          ? `untouched · Slot ${slot} intact`
+          : ph.kind === 'trial_boot' || ph.kind === 'boot_fault'
+            ? `untouched · fallback Slot ${slot}`
+            : ph.kind === 'rollback'
+              ? `untouched · restoring Slot ${slot}`
+              : `written to running Slot ${slot}`;
+      return {
+        val: '0 MiB',
+        caption,
+        tone: 'ink' as const,
+        rule: 'ok' as const,
+      };
+    }
+    if (st.slot === slot && st.bytes_written > 0) {
       return {
         val: formatMiBCompact(st.bytes_written),
-        caption: `partial cut ignored on Slot ${st.slot}`,
+        caption: `partial cut ignored on Slot ${slot}`,
         tone: 'mut' as const,
+        rule: 'mut' as const,
       };
     }
     return {
       val: '0 MiB',
-      caption: `written to spare Slot ${spareSlot}`,
-      tone: 'ink' as const,
+      caption: `written to spare Slot ${slot}`,
+      tone: 'mut' as const,
+      rule: 'mut' as const,
     };
   };
 
   const wdtStat = () => {
     const ph = phase();
     if (ph.kind === 'power_cut' || ph.kind === 'off') {
-      return { val: 'Off', caption: 'i6300esb hardware watchdog', tone: 'mut' as const, pct: 0, armed: false };
+      return { val: 'Off', caption: 'hardware watchdog', tone: 'mut' as const, rule: 'mut' as const, pct: 0, armed: false };
     }
     const cd = wdtCountdown();
     if (cd) {
+      const tone = cd.critical ? ('bad' as const) : ('warn' as const);
       return {
         val: `${cd.rem.toFixed(1)}s`,
-        caption: 'hardware watchdog countdown',
-        tone: cd.critical ? ('bad' as const) : ('warn' as const),
+        caption: 'watchdog countdown',
+        tone,
+        rule: tone,
         pct: cd.pct,
         armed: true,
       };
     }
     if (ph.kind === 'rollback') {
-      return { val: 'Fired', caption: 'hardware watchdog reset', tone: 'bad' as const, pct: 100, armed: true };
+      return { val: 'Fired', caption: 'watchdog reset', tone: 'bad' as const, rule: 'bad' as const, pct: 100, armed: true };
     }
-    return { val: 'Disarmed', caption: 'i6300esb hardware watchdog', tone: 'mut' as const, pct: 0, armed: false };
+    return { val: 'Disarmed', caption: 'hardware watchdog', tone: 'mut' as const, rule: 'mut' as const, pct: 0, armed: false };
   };
 
   const renderSlotGroup = (slot: SlotName) => {
@@ -461,44 +489,43 @@ export function SystemDiagram(props: SystemDiagramProps) {
             </div>
           </div>
         </div>
-      </div>
-
-      {/* Row 2: Monumental Telemetry Numbers + Hardware Watchdog + Security Rejection Stamps */}
-      <div class="metrics-row">
-        <div class="nums">
-          <div class="num-block">
-            <b class="num-val">0 MiB</b>
-            <span class="num-cap">written to running Slot {phase().activeSlot}</span>
-          </div>
-
-          <div class="num-block">
-            <b class={`num-val tone-${spareWriteStat().tone}`}>{spareWriteStat().val}</b>
-            <span class="num-cap">{spareWriteStat().caption}</span>
-          </div>
-
-          <div class={`num-block num-wdt ${wdtStat().armed ? 'is-armed' : ''}`}>
+        {/* Row 2: Telemetry aligned directly under UEFI (Watchdog), Slot A, Slot B, and /data (Stamps) */}
+        <div class="metrics-row metrics-grid">
+          <div class={`num-block num-wdt rule-${wdtStat().rule} ${wdtStat().armed ? 'is-armed' : ''}`}>
             <b class={`num-val tone-${wdtStat().tone}`}>{wdtStat().val}</b>
             <span class="num-cap">{wdtStat().caption}</span>
             <div class="wdt-track" aria-hidden="true">
               <div class={`wdt-fill fill-${wdtStat().tone}`} style={{ width: `${wdtStat().pct}%` }} />
             </div>
           </div>
-        </div>
 
-        <Show when={props.rejectionStamps.length > 0}>
-          <div class="stamps" aria-live="polite">
-            <For each={props.rejectionStamps}>
-              {(st) => (
-                <div class="stamp">
-                  HTTP {st.code}
-                  <small>
-                    {st.title}: {st.detail}
-                  </small>
-                </div>
-              )}
-            </For>
+          <div class={`num-block num-slot-a rule-${slotWriteStat('A').rule}`}>
+            <b class={`num-val tone-${slotWriteStat('A').tone}`}>{slotWriteStat('A').val}</b>
+            <span class="num-cap">{slotWriteStat('A').caption}</span>
           </div>
-        </Show>
+
+          <div class={`num-block num-slot-b rule-${slotWriteStat('B').rule}`}>
+            <b class={`num-val tone-${slotWriteStat('B').tone}`}>{slotWriteStat('B').val}</b>
+            <span class="num-cap">{slotWriteStat('B').caption}</span>
+          </div>
+
+          <div class="metrics-col-data">
+            <Show when={props.rejectionStamps.length > 0}>
+              <div class="stamps" aria-live="polite">
+                <For each={props.rejectionStamps}>
+                  {(st) => (
+                    <div class="stamp">
+                      HTTP {st.code}
+                      <small>
+                        {st.title}: {st.detail}
+                      </small>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
+        </div>
       </div>
 
       {/* Row 3: Live Interactive Event Ledger */}

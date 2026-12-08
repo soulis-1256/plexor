@@ -304,7 +304,7 @@ select:focus-visible {
 
 .stage-d1 {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   gap: clamp(16px, 2.8vh, 32px);
   padding: clamp(18px, 3vh, 34px) clamp(20px, 3vw, 44px) clamp(12px, 1.8vh, 22px);
   min-height: 0;
@@ -321,13 +321,14 @@ select:focus-visible {
   display: none;
 }
 
-/* Shared 4-column proportion grid for Boot Pointer Rail AND Disk Strip */
+/* Shared symmetric 4-column proportion grid for Boot Pointer Rail, Disk Strip & Aligned Metrics */
 .boot-rail,
-.strip-grid {
+.strip-grid,
+.metrics-grid {
   display: grid;
-  grid-template-columns: minmax(112px, 9fr) minmax(240px, 48fr) minmax(240px, 48fr) minmax(136px, 16fr);
+  grid-template-columns: minmax(186px, 16fr) minmax(240px, 44fr) minmax(240px, 44fr) minmax(186px, 16fr);
   gap: 10px;
-  min-width: 820px;
+  min-width: 882px;
 }
 
 /* --- Explicit UEFI -> Active Slot Boot Pointer Rail ("Boots from here") --- */
@@ -627,37 +628,49 @@ select:focus-visible {
   font-size: 11.5px;
 }
 
-/* --- Row 2.2: Monumental Telemetry Numbers + Watchdog + Rejection Stamps --- */
+/* --- Row 2.2: Column-Aligned Watchdog + Slot A/B Write Counters + Rejection Stamps --- */
 
 .metrics-row {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 24px;
-  flex-wrap: wrap;
-}
-
-.nums {
-  display: flex;
-  gap: clamp(28px, 5vw, 72px);
-  flex-wrap: wrap;
-  align-items: flex-start;
+  margin-top: clamp(18px, 2.8vh, 30px);
+  align-items: start;
 }
 
 .num-block {
-  white-space: nowrap;
-  border-left: 2px solid var(--acc);
-  padding-left: 16px;
+  min-width: 0;
+  border-left: 2px solid var(--hair);
+  padding-left: 14px;
+  transition: border-color 220ms ease;
+}
+
+.num-block.rule-ok {
+  border-left-color: var(--ok);
+}
+
+.num-block.rule-acc {
+  border-left-color: var(--acc);
+}
+
+.num-block.rule-warn {
+  border-left-color: var(--warn);
+}
+
+.num-block.rule-bad {
+  border-left-color: var(--bad);
+}
+
+.num-block.rule-mut {
+  border-left-color: var(--hair);
 }
 
 .num-val {
   display: block;
-  font-size: clamp(28px, 4.4vw, 52px);
+  font-size: clamp(26px, 2.4vw, 46px);
   font-weight: 700;
   line-height: 1;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
+  white-space: nowrap;
 }
 
 .num-val.tone-acc {
@@ -681,16 +694,19 @@ select:focus-visible {
   font-size: 13px;
   color: var(--mut);
   margin-top: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .num-wdt {
-  min-width: 170px;
+  min-width: 0;
 }
 
 .wdt-track {
   height: 3px;
   width: 100%;
-  margin-top: 6px;
+  margin-top: 7px;
   background: transparent;
   overflow: hidden;
 }
@@ -704,29 +720,42 @@ select:focus-visible {
   transition: width 90ms linear;
 }
 
+.metrics-col-data {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-start;
+}
+
 .stamps {
   display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  align-items: stretch;
 }
 
 .stamp {
   border: 2px solid var(--bad);
   color: var(--bad);
   background: var(--card);
-  padding: 6px 12px;
+  padding: 5px 10px;
   font-weight: 700;
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1.25;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .stamp small {
   display: block;
   font-weight: 400;
-  font-size: 12px;
+  font-size: 11.5px;
   margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* --- Row 2.3: Live Interactive Event Ledger (NO SCROLLBAR) --- */
