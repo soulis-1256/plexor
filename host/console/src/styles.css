@@ -9,13 +9,14 @@
   --ok: #E6EAED;
   --bad: #FF2E4D;
   --warn: #F2A93B;
-  --acc: #FF443A;
+  --brand: #FF443A;
+  --acc: #38BDF8;
   --idle: #2E3338;
 
   --on-ok: #14171A;
   --on-bad: #FFFFFF;
   --on-warn: #1A1205;
-  --on-acc: #FFFFFF;
+  --on-acc: #081A24;
 
   --ok-tint: color-mix(in srgb, var(--ok) 14%, var(--card));
   --bad-tint: color-mix(in srgb, var(--bad) 15%, var(--card));
@@ -95,13 +96,137 @@ select:focus-visible {
   }
 }
 
+@keyframes live-breathe {
+  0%,
+  100% {
+    opacity: 0.95;
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(230, 234, 237, 0.36);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.86);
+    box-shadow: 0 0 0 5px rgba(230, 234, 237, 0);
+  }
+}
+
+@keyframes live-beacon {
+  0% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 var(--pulse-ring, rgba(56, 189, 248, 0.58));
+  }
+  70% {
+    opacity: 0.58;
+    box-shadow: 0 0 0 7px rgba(56, 189, 248, 0);
+  }
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0);
+  }
+}
+
+@keyframes rail-flow {
+  from {
+    background-position: -240px 0;
+  }
+  to {
+    background-position: 240px 0;
+  }
+}
+
+@keyframes slot-sheen {
+  0% {
+    transform: translateX(-115%) skewX(-18deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(315%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@keyframes slot-laser {
+  0% {
+    transform: translateX(-110%);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(330%);
+    opacity: 0;
+  }
+}
+
+@keyframes activity-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+@keyframes activity-wait {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.22;
+  }
+}
+
+@keyframes frozen-glow {
+  0%,
+  100% {
+    border-color: rgba(255, 46, 77, 0.92);
+    box-shadow: inset 0 -4px 0 0 var(--bad), 0 0 18px rgba(255, 46, 77, 0.22);
+  }
+  50% {
+    border-color: rgba(255, 46, 77, 0.42);
+    box-shadow: inset 0 -4px 0 0 var(--bad), 0 0 4px rgba(255, 46, 77, 0.04);
+  }
+}
+
+@keyframes cut-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 12px rgba(255, 46, 77, 0.85), 0 0 24px rgba(255, 46, 77, 0.42);
+  }
+  50% {
+    opacity: 0.58;
+    box-shadow: 0 0 4px rgba(255, 46, 77, 0.35), 0 0 8px rgba(255, 46, 77, 0.14);
+  }
+}
+
 .spin {
   animation: spin 1s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .busy,
-  .spin {
+  .spin,
+  .status-pulse,
+  .ledger-live-dot,
+  .boot-rail.is-flowing .rail-origin-line,
+  .boot-rail.is-flowing .rail-carriage::before,
+  .slot-group.is-boot-sweeping .bars::before,
+  .slot-group.is-boot-sweeping .bars::after,
+  .ledger-activity-bar,
+  .slot-group.is-frozen-pulse .bar,
+  .cut.is-live-cut {
     animation: none !important;
   }
 
@@ -109,7 +234,13 @@ select:focus-visible {
   .inspector-drawer,
   .rail-carriage,
   .toggle-track,
-  .toggle-track::after {
+  .toggle-track::after,
+  .boot-rail,
+  .disk-group,
+  .num-block,
+  .metrics-col-data,
+  .event-ledger,
+  .ledger-row {
     transition: none !important;
   }
 }
@@ -173,7 +304,7 @@ select:focus-visible {
   width: 9px;
   height: 18px;
   border-radius: 0;
-  background: var(--acc);
+  background: var(--brand);
   flex-shrink: 0;
 }
 
@@ -280,8 +411,8 @@ select:focus-visible {
 }
 
 .mast-btn-inspector.is-open .mast-count {
-  background: rgba(0, 0, 0, 0.22);
-  color: #FFFFFF;
+  background: rgba(0, 0, 0, 0.16);
+  color: var(--on-acc);
 }
 
 .mast-count {
@@ -339,6 +470,36 @@ select:focus-visible {
   height: 30px;
   margin-bottom: 6px;
   align-items: center;
+  transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1), filter 380ms ease;
+}
+
+/* Sleek single luminous comet gliding along solid UEFI -> Slot rail during boot / trial / rollback */
+.boot-rail.is-flowing .rail-origin-line,
+.boot-rail.is-flowing .rail-carriage::before {
+  height: 2px;
+  background-color: color-mix(in srgb, var(--rail) 55%, var(--paper));
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 32%,
+    var(--rail) 58%,
+    #ffffff 74%,
+    transparent 82%,
+    transparent 100%
+  );
+  background-size: 240px 100%;
+  background-repeat: repeat-x;
+  animation: rail-flow 1.35s linear infinite;
+}
+
+.boot-rail.is-flowing .rail-origin-dot {
+  --pulse-ring: color-mix(in srgb, var(--rail) 68%, transparent);
+  animation: live-beacon 1.1s ease-out infinite;
+}
+
+.boot-rail.rail-acc {
+  --rail: var(--acc);
+  --on-rail: var(--on-acc);
 }
 
 .boot-rail.rail-warn {
@@ -468,8 +629,88 @@ select:focus-visible {
   align-items: end;
 }
 
+.disk-group,
+.boot-rail,
+.num-block,
+.metrics-col-data,
+.event-ledger {
+  transition: opacity 340ms cubic-bezier(0.22, 1, 0.36, 1), filter 340ms ease;
+}
+
 .disk-group {
   min-width: 0;
+}
+
+/* Semantic phase spotlight across Disk Strip, Metrics, Boot Rail, and Event Ledger */
+.stage-d1 .focus-focus {
+  opacity: 1;
+  filter: none;
+}
+
+.stage-d1.is-spotlight-active .focus-secondary {
+  opacity: 0.62;
+  filter: saturate(0.72);
+}
+
+.stage-d1.is-spotlight-active .focus-dim {
+  opacity: 0.3;
+  filter: saturate(0.32);
+}
+
+.stage-d1.is-resting .focus-secondary {
+  opacity: 0.78;
+  filter: none;
+}
+
+.stage-d1.is-resting .focus-dim {
+  opacity: 0.35;
+  filter: saturate(0.4);
+}
+
+/* Subtle always-alive status beacons (architectural square dots matching QNX aesthetic) */
+.status-pulse,
+.ledger-live-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.status-pulse {
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  transform: translateY(-1px);
+}
+
+.ledger-live-dot {
+  width: 9px;
+  height: 9px;
+  margin-right: 12px;
+  transform: translateY(-3px);
+}
+
+.pulse-ok {
+  background: var(--ok);
+  --pulse-ring: rgba(230, 234, 237, 0.42);
+  animation: live-breathe 2.6s ease-in-out infinite;
+}
+
+.pulse-acc {
+  background: var(--acc);
+  --pulse-ring: rgba(56, 189, 248, 0.58);
+  animation: live-beacon 1.05s ease-out infinite;
+}
+
+.pulse-warn {
+  background: var(--warn);
+  --pulse-ring: rgba(242, 169, 59, 0.56);
+  animation: live-beacon 1.1s ease-out infinite;
+}
+
+.pulse-bad {
+  background: var(--bad);
+  --pulse-ring: rgba(255, 46, 77, 0.65);
+  animation: live-beacon 1.2s ease-out infinite;
 }
 
 .group-head {
@@ -520,8 +761,61 @@ select:focus-visible {
 }
 
 .bars {
+  position: relative;
   display: flex;
   gap: 3px;
+  overflow: hidden;
+}
+
+/* Unified slot-wide specular glass sheen + bottom laser scan bar during live boot / trial / rollback */
+.slot-group.is-boot-sweeping {
+  --boot-beam: var(--acc);
+}
+
+.slot-group.is-boot-sweeping.beam-warn {
+  --boot-beam: var(--warn);
+}
+
+.slot-group.is-boot-sweeping .bars::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 4px;
+  left: 0;
+  width: 34%;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(20, 23, 26, 0.14) 26%,
+    rgba(255, 255, 255, 0.72) 56%,
+    rgba(255, 255, 255, 0.96) 66%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  will-change: transform, opacity;
+  animation: slot-sheen 1.45s cubic-bezier(0.36, 0, 0.24, 1) infinite;
+}
+
+.slot-group.is-boot-sweeping .bars::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 4px;
+  width: 32%;
+  z-index: 5;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--boot-beam) 68%,
+    #ffffff 96%,
+    transparent 100%
+  );
+  box-shadow: 0 0 14px color-mix(in srgb, var(--boot-beam) 75%, transparent);
+  will-change: transform, opacity;
+  animation: slot-laser 1.45s cubic-bezier(0.36, 0, 0.24, 1) infinite;
 }
 
 .bar {
@@ -550,12 +844,28 @@ select:focus-visible {
   box-shadow: inset 0 -4px 0 0 var(--ok);
 }
 
+.slot-group.is-boot-target.target-acc .bar {
+  box-shadow: inset 0 -4px 0 0 var(--acc);
+}
+
+.slot-group.is-boot-target.target-acc.is-boot-sweeping .bar {
+  box-shadow: inset 0 -4px 0 0 rgba(56, 189, 248, 0.28);
+}
+
 .slot-group.is-boot-target.target-warn .bar {
   box-shadow: inset 0 -4px 0 0 var(--warn);
 }
 
+.slot-group.is-boot-target.target-warn.is-boot-sweeping .bar {
+  box-shadow: inset 0 -4px 0 0 rgba(242, 169, 59, 0.26);
+}
+
 .slot-group.is-boot-target.target-bad .bar {
   box-shadow: inset 0 -4px 0 0 var(--bad);
+}
+
+.slot-group.is-frozen-pulse .bar {
+  animation: frozen-glow 1.35s ease-in-out infinite;
 }
 
 .bar-fill {
@@ -606,6 +916,11 @@ select:focus-visible {
   z-index: 3;
 }
 
+.cut.is-live-cut {
+  width: 4px;
+  animation: cut-pulse 1.25s ease-in-out infinite;
+}
+
 .bar-label {
   position: absolute;
   left: 8px;
@@ -639,7 +954,7 @@ select:focus-visible {
   min-width: 0;
   border-left: 2px solid var(--hair);
   padding-left: 14px;
-  transition: border-color 220ms ease;
+  transition: border-color 220ms ease, opacity 380ms cubic-bezier(0.22, 1, 0.36, 1), filter 380ms ease;
 }
 
 .num-block.rule-ok {
@@ -726,6 +1041,7 @@ select:focus-visible {
   flex-direction: column;
   align-items: flex-end;
   justify-content: flex-start;
+  transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1), filter 380ms ease;
 }
 
 .stamps {
@@ -916,24 +1232,35 @@ select:focus-visible {
 /* Crisp two-level hierarchy in live mode: only the active live entry is 100%, all history uniform */
 .ledger-viewport .ledger-row {
   opacity: 0.45;
+  transition: opacity 360ms cubic-bezier(0.22, 1, 0.36, 1), filter 360ms ease;
+}
+
+/* Deepen dim on historical ledger rows while an active write / fault / power-cut is spotlighted */
+.ledger-viewport.is-spotlight .ledger-row:not(.is-latest) {
+  opacity: 0.16;
+  filter: saturate(0.22);
 }
 
 .ledger-viewport .ledger-row.is-latest {
   opacity: 1;
+  filter: none;
 }
 
 /* Uniform comfortable legibility when scrolling freely through history */
 .ledger-viewport.is-browsing .ledger-row {
   opacity: 0.84;
+  filter: none;
 }
 
 /* Explicit click/keyboard selection: only the selected row pops at 100%, all others uniform */
 .ledger-viewport.has-selection .ledger-row {
   opacity: 0.42;
+  filter: none;
 }
 
 .ledger-viewport.has-selection .ledger-row.is-selected {
   opacity: 1;
+  filter: none;
 }
 
 /* Hover lifts opacity cleanly in every mode (no box fill or borders) */
@@ -941,6 +1268,7 @@ select:focus-visible {
 .ledger-viewport.is-browsing .ledger-row:hover,
 .ledger-viewport.has-selection .ledger-row:hover {
   opacity: 1;
+  filter: none;
 }
 
 /* Monumental verdict typography on the latest entry — height stays invariant during scroll */
@@ -958,6 +1286,36 @@ select:focus-visible {
 .ledger-row.is-latest .ledger-detail {
   font-size: 14px;
   margin-top: 3px;
+}
+
+/* Live activity / boot progress bar tucked cleanly beneath the active bottom verdict */
+.ledger-activity-track {
+  position: relative;
+  width: min(360px, 100%);
+  height: 3px;
+  margin-top: 9px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.ledger-activity-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 38%;
+  background: var(--acc);
+  animation: activity-slide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.ledger-activity-track.activity-warn .ledger-activity-bar {
+  background: var(--warn);
+}
+
+.ledger-activity-track.activity-bad .ledger-activity-bar {
+  width: 100%;
+  background: linear-gradient(90deg, var(--bad), rgba(255, 46, 77, 0.28));
+  animation: activity-wait 1.35s ease-in-out infinite;
 }
 
 .ledger-row.is-latest .ledger-ts {
@@ -1031,8 +1389,8 @@ select:focus-visible {
 }
 
 .step-tab.is-selected .tab-num {
-  color: rgba(255, 255, 255, 0.85);
-  opacity: 1;
+  color: var(--on-acc);
+  opacity: 0.72;
 }
 
 .tab-dot {

@@ -4,25 +4,44 @@ import { deriveConsolePhase, epochToVersion } from '../scenarios';
 import type { ConsoleSnapshot, RejectionStamp, SlotName } from '../types';
 import { EventLedger } from './EventLedger';
 
+export type FocusLevel = 'focus' | 'secondary' | 'dim';
+
+export interface DemoFocusOverride {
+  rail?: FocusLevel;
+  uefi?: FocusLevel;
+  wdt?: FocusLevel;
+  slotA?: FocusLevel;
+  slotB?: FocusLevel;
+  data?: FocusLevel;
+  ledger?: FocusLevel;
+  spotlight?: boolean;
+}
+
 interface SystemDiagramProps {
   state: ConsoleSnapshot;
   rejectionStamps: RejectionStamp[];
+  focusOverride?: DemoFocusOverride | null;
 }
 
 type BarTone = 'ok' | 'acc' | 'warn' | 'bad' | 'idle';
+type PulseTone = 'ok' | 'acc' | 'warn' | 'bad' | null;
 
 interface SlotVisual {
   version: string;
   status: string;
   tone: BarTone;
+  pulse: PulseTone;
   ifsPct: number;
   rootPct: number;
   ifsBusy: boolean;
   rootBusy: boolean;
+  bootSweep: boolean;
   ifsSub: string;
   rootSub: string;
   cutInIfsPct: number | null;
   cutInRootPct: number | null;
+  liveCut: boolean;
+  frozenPulse: boolean;
 }
 
 function formatMiBCompact(bytes: number): string {
@@ -77,6 +96,130 @@ export function SystemDiagram(props: SystemDiagramProps) {
     return cd ? Math.round(cd.rem * 10) / 10 : null;
   });
 
+  // Semantic phase spotlight: dim inactive regions so the viewer's eye locks onto what changes
+  const focusMap = createMemo(() => {
+    const ov = props.focusOverride;
+    if (ov) {
+      const def: FocusLevel = ov.spotlight === false ? 'focus' : 'dim';
+      return {
+        rail: ov.rail ?? def,
+        uefi: ov.uefi ?? def,
+        wdt: ov.wdt ?? def,
+        slotA: ov.slotA ?? def,
+        slotB: ov.slotB ?? def,
+        data: ov.data ?? def,
+        ledger: ov.ledger ?? def,
+        ledgerSpotlight: ov.spotlight !== false,
+      };
+    }
+
+    const ph = phase();
+    const st = stain();
+    const hasStamps = props.rejectionStamps.length > 0;
+
+    if (ph.kind === 'writing' && ph.writingSlot) {
+      return {
+        rail: 'dim' as FocusLevel,
+        uefi: 'dim' as FocusLevel,
+        wdt: 'dim' as FocusLevel,
+        slotA: (ph.writingSlot === 'A' ? 'focus' : 'secondary') as FocusLevel,
+        slotB: (ph.writingSlot === 'B' ? 'focus' : 'secondary') as FocusLevel,
+        data: (hasStamps ? 'focus' : 'dim') as FocusLevel,
+        ledger: 'focus' as FocusLevel,
+        ledgerSpotlight: true,
+      };
+    }
+
+    if (ph.kind === 'trial_boot' || ph.kind === 'boot_fault') {
+      const target = ph.bootingSlot ?? (ph.activeSlot === 'A' ? 'B' : 'A');
+      return {
+        rail: 'focus' as FocusLevel,
+        uefi: 'focus' as FocusLevel,
+        wdt: 'focus' as FocusLevel,
+        slotA: (target === 'A' ? 'focus' : 'secondary') as FocusLevel,
+        slotB: (target === 'B' ? 'focus' : 'secondary') as FocusLevel,
+        data: 'dim' as FocusLevel,
+        ledger: 'focus' as FocusLevel,
+        ledgerSpotlight: true,
+      };
+    }
+
+    if (ph.kind === 'rollback') {
+      return {
+        rail: 'focus' as FocusLevel,
+        uefi: 'focus' as FocusLevel,
+        wdt: 'focus' as FocusLevel,
+        slotA: (ph.activeSlot === 'A' ? 'focus' : 'dim') as FocusLevel,
+        slotB: (ph.activeSlot === 'B' ? 'focus' : 'dim') as FocusLevel,
+        data: 'dim' as FocusLevel,
+        ledger: 'focus' as FocusLevel,
+        ledgerSpotlight: true,
+      };
+    }
+
+    if (ph.kind === 'power_cut') {
+      const cutSlot = st.slot ?? (ph.activeSlot === 'A' ? 'B' : 'A');
+      return {
+        rail: 'secondary' as FocusLevel,
+        uefi: 'dim' as FocusLevel,
+        wdt: 'dim' as FocusLevel,
+        slotA: (cutSlot === 'A' ? 'focus' : 'secondary') as FocusLevel,
+        slotB: (cutSlot === 'B' ? 'focus' : 'secondary') as FocusLevel,
+        data: 'dim' as FocusLevel,
+        ledger: 'focus' as FocusLevel,
+        ledgerSpotlight: true,
+      };
+    }
+
+    if (ph.kind === 'booting') {
+      const target = ph.bootingSlot ?? ph.activeSlot;
+      return {
+        rail: 'focus' as FocusLevel,
+        uefi: 'focus' as FocusLevel,
+        wdt: 'dim' as FocusLevel,
+        slotA: (target === 'A' ? 'focus' : 'dim') as FocusLevel,
+        slotB: (target === 'B' ? 'focus' : 'dim') as FocusLevel,
+        data: 'dim' as FocusLevel,
+        ledger: 'focus' as FocusLevel,
+        ledgerSpotlight: true,
+      };
+    }
+
+    // Calm resting state ('online' / 'off'): full diagram comfortably legible, running slot leads
+    return {
+      rail: 'focus' as FocusLevel,
+      uefi: 'secondary' as FocusLevel,
+      wdt: 'secondary' as FocusLevel,
+      slotA: (ph.activeSlot === 'A' ? 'focus' : 'secondary') as FocusLevel,
+      slotB: (ph.activeSlot === 'B' ? 'focus' : 'secondary') as FocusLevel,
+      data: (hasStamps ? 'focus' : 'secondary') as FocusLevel,
+      ledger: 'focus' as FocusLevel,
+      ledgerSpotlight: false,
+    };
+  });
+
+  const isBootRailFlowing = () => {
+    const k = phase().kind;
+    return k === 'booting' || k === 'trial_boot' || k === 'rollback';
+  };
+
+  const ledgerLivePulse = (): PulseTone => {
+    const k = phase().kind;
+    if (k === 'writing' || k === 'booting') return 'acc';
+    if (k === 'trial_boot' || k === 'rollback') return 'warn';
+    if (k === 'boot_fault' || k === 'power_cut') return 'bad';
+    if (k === 'online') return 'ok';
+    return null;
+  };
+
+  const ledgerActivityTone = (): 'acc' | 'warn' | 'bad' | null => {
+    const k = phase().kind;
+    if (k === 'booting') return 'acc';
+    if (k === 'trial_boot' || k === 'rollback') return 'warn';
+    if (k === 'power_cut') return 'bad';
+    return null;
+  };
+
   // Which slot UEFI currently points to (confirmed active, or trial slot during trial/fault)
   const bootPointer = () => {
     const ph = phase();
@@ -107,8 +250,17 @@ export function SystemDiagram(props: SystemDiagramProps) {
     if (ph.kind === 'power_cut') {
       return {
         target: ph.activeSlot,
-        tone: 'ok' as const,
-        label: 'Boots from here · intact',
+        tone: 'bad' as const,
+        label: `Power off · Slot ${ph.activeSlot} intact`,
+        fallbackSlot: null as SlotName | null,
+      };
+    }
+    if (ph.kind === 'booting') {
+      const recoveringCut = stain().slot !== null;
+      return {
+        target: ph.bootingSlot ?? ph.activeSlot,
+        tone: 'acc' as const,
+        label: recoveringCut ? 'Power restored · booting' : 'Booting from here',
         fallbackSlot: null as SlotName | null,
       };
     }
@@ -132,7 +284,15 @@ export function SystemDiagram(props: SystemDiagramProps) {
     const slotEpoch = slot === 'A' ? (meta()?.slot_a_epoch ?? 1) : (meta()?.slot_b_epoch ?? 0);
     const slotIfsSize = slot === 'A' ? (meta()?.slot_a_ifs_size ?? 0) : (meta()?.slot_b_ifs_size ?? 0);
     const ifsNominal = slotIfsSize > 0 ? formatBytes(slotIfsSize) : '5.2 MiB';
-    const isUncommittedRemnant = !isActive && !isTrial && !isFault && !isWriting && slotEpoch > minEpoch;
+    const isStagedPending =
+      !isActive &&
+      !isTrial &&
+      !isFault &&
+      !isWriting &&
+      meta()?.state === 'TRIAL' &&
+      meta()?.pending_slot === slot;
+    const isUncommittedRemnant =
+      !isActive && !isTrial && !isFault && !isWriting && !isStagedPending && slotEpoch > minEpoch;
 
     const knownVersion =
       props.state.target?.running_slot === slot
@@ -162,10 +322,12 @@ export function SystemDiagram(props: SystemDiagramProps) {
         version: verLabel,
         status: 'receiving update',
         tone: 'acc',
+        pulse: 'acc',
         ifsPct,
         rootPct,
         ifsBusy: ifsPct < 100,
         rootBusy: ifsPct >= 100 && rootPct < 100,
+        bootSweep: false,
         ifsSub: ifsPct >= 100 ? formatBytes(ifsTot) : `${formatBytes(ifsDone)} / ${formatBytes(ifsTot)}`,
         rootSub:
           rootPct > 0
@@ -175,6 +337,8 @@ export function SystemDiagram(props: SystemDiagramProps) {
               : 'IFS only',
         cutInIfsPct: null,
         cutInRootPct: null,
+        liveCut: false,
+        frozenPulse: false,
       };
     }
 
@@ -185,14 +349,18 @@ export function SystemDiagram(props: SystemDiagramProps) {
         version: knownVersion === 'empty' ? 'trial' : knownVersion,
         status: failedCheck ? 'self-test failed' : 'kernel frozen',
         tone: 'bad',
+        pulse: 'bad',
         ifsPct: 100,
         rootPct: 100,
         ifsBusy: false,
         rootBusy: false,
+        bootSweep: false,
         ifsSub: failedCheck ? ifsNominal : 'Frozen in boot',
         rootSub: failedCheck ? 'Self-test failed' : '32 MiB',
         cutInIfsPct: null,
         cutInRootPct: null,
+        liveCut: false,
+        frozenPulse: true,
       };
     }
 
@@ -209,14 +377,18 @@ export function SystemDiagram(props: SystemDiagramProps) {
         version: verLabel,
         status: bp().stage === 'verify' ? 'running self-test' : 'trial boot',
         tone: 'warn',
+        pulse: 'warn',
         ifsPct: 100,
         rootPct: 100,
         ifsBusy: false,
         rootBusy: false,
+        bootSweep: true,
         ifsSub: ifsNominal,
         rootSub: '32 MiB',
         cutInIfsPct: null,
         cutInRootPct: null,
+        liveCut: false,
+        frozenPulse: false,
       };
     }
 
@@ -236,42 +408,82 @@ export function SystemDiagram(props: SystemDiagramProps) {
         version: 'incomplete',
         status: isLiveCut ? 'half-written' : 'half-written · ignored',
         tone: isLiveCut ? 'bad' : 'idle',
+        pulse: isLiveCut ? 'bad' : null,
         ifsPct,
         rootPct,
         ifsBusy: false,
         rootBusy: false,
+        bootSweep: false,
         ifsSub: cutInIfs ? `Cut at ${formatBytes(ifsDone)}` : `${formatBytes(ifsTot)}`,
         rootSub: rootDone > 0 ? `Cut at ${formatBytes(rootDone)}` : 'Unwritten · 32 MiB',
         cutInIfsPct: cutInIfs ? ifsPct : null,
         cutInRootPct: cutInIfs ? null : rootPct,
+        liveCut: isLiveCut,
+        frozenPulse: false,
       };
     }
 
     // 5. Confirmed active slot (running / intact / fallback / booting)
     if (isActive) {
       const isTrialOther = ph.kind === 'trial_boot' || ph.kind === 'boot_fault';
+      const isColdRecovering = ph.kind === 'booting' && stain().slot !== null;
       const statusText = isRollbackHere
         ? 'rolling back'
         : ph.kind === 'power_cut'
           ? 'intact'
           : isTrialOther
             ? 'fallback'
-            : ph.kind === 'booting'
-              ? 'booting'
-              : 'running';
+            : isColdRecovering
+              ? 'powering on · booting'
+              : ph.kind === 'booting'
+                ? 'booting'
+                : 'running';
+
+      const activePulse: PulseTone = isRollbackHere
+        ? 'warn'
+        : ph.kind === 'booting'
+          ? 'acc'
+          : ph.kind === 'online'
+            ? 'ok'
+            : null;
 
       return {
         version: knownVersion,
         status: statusText,
         tone: 'ok',
+        pulse: activePulse,
         ifsPct: 100,
         rootPct: 100,
         ifsBusy: false,
         rootBusy: false,
+        bootSweep: ph.kind === 'booting' || isRollbackHere,
         ifsSub: ifsNominal,
         rootSub: '32 MiB',
         cutInIfsPct: null,
         cutInRootPct: null,
+        liveCut: false,
+        frozenPulse: false,
+      };
+    }
+
+    // 5b. Newly staged TRIAL slot awaiting reboot (never mislabel as rolled back!)
+    if (isStagedPending) {
+      return {
+        version: knownVersion === 'empty' ? 'staged' : knownVersion,
+        status: 'staged · ready to reboot',
+        tone: 'acc',
+        pulse: 'acc',
+        ifsPct: 100,
+        rootPct: 100,
+        ifsBusy: false,
+        rootBusy: false,
+        bootSweep: false,
+        ifsSub: ifsNominal,
+        rootSub: '32 MiB',
+        cutInIfsPct: null,
+        cutInRootPct: null,
+        liveCut: false,
+        frozenPulse: false,
       };
     }
 
@@ -281,14 +493,18 @@ export function SystemDiagram(props: SystemDiagramProps) {
       version: knownVersion,
       status: isUncommittedRemnant ? 'update failed' : 'spare',
       tone: 'idle',
+      pulse: null,
       ifsPct: filled ? 100 : 0,
       rootPct: filled ? 100 : 0,
       ifsBusy: false,
       rootBusy: false,
+      bootSweep: false,
       ifsSub: ifsNominal,
       rootSub: '32 MiB',
       cutInIfsPct: null,
       cutInRootPct: null,
+      liveCut: false,
+      frozenPulse: false,
     };
   };
 
@@ -388,13 +604,25 @@ export function SystemDiagram(props: SystemDiagramProps) {
     const ptr = () => bootPointer();
     const isTarget = () => ptr().target === slot;
     const isFallback = () => ptr().fallbackSlot === slot;
+    const focus = () => (slot === 'A' ? focusMap().slotA : focusMap().slotB);
+
+    const bootBeamTone = () => {
+      if (!vis().bootSweep) return '';
+      if (ptr().tone === 'warn') return 'is-boot-sweeping beam-warn';
+      return 'is-boot-sweeping beam-acc';
+    };
 
     return (
-      <div class={`disk-group slot-group ${isTarget() ? `is-boot-target target-${ptr().tone}` : ''}`}>
+      <div
+        class={`disk-group slot-group focus-${focus()} ${isTarget() ? `is-boot-target target-${ptr().tone}` : ''} ${vis().frozenPulse ? 'is-frozen-pulse' : ''} ${bootBeamTone()}`}
+      >
         <div class="group-head">
           <div class="slot-title-line">
             <b>Slot {slot}</b>
             <span class="slot-meta">
+              <Show when={vis().pulse !== null}>
+                <span class={`status-pulse pulse-${vis().pulse}`} aria-hidden="true" />
+              </Show>
               {vis().version} · {vis().status}
             </span>
           </div>
@@ -410,7 +638,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
               style={{ width: `${vis().ifsPct}%` }}
             />
             <Show when={vis().cutInIfsPct !== null}>
-              <div class="cut" style={{ left: `${vis().cutInIfsPct}%` }} />
+              <div class={`cut ${vis().liveCut ? 'is-live-cut' : ''}`} style={{ left: `${vis().cutInIfsPct}%` }} />
             </Show>
             <span class="bar-label">
               IFS_{slot}
@@ -424,7 +652,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
               style={{ width: `${vis().rootPct}%` }}
             />
             <Show when={vis().cutInRootPct !== null}>
-              <div class="cut" style={{ left: `${vis().cutInRootPct}%` }} />
+              <div class={`cut ${vis().liveCut ? 'is-live-cut' : ''}`} style={{ left: `${vis().cutInRootPct}%` }} />
             </Show>
             <span class="bar-label">
               ROOT_{slot}
@@ -437,11 +665,17 @@ export function SystemDiagram(props: SystemDiagramProps) {
   };
 
   return (
-    <section class="stage-d1" aria-label="Disk strip and live boot state">
+    <section
+      class={`stage-d1 ${focusMap().ledgerSpotlight ? 'is-spotlight-active' : 'is-resting'}`}
+      aria-label="Disk strip and live boot state"
+    >
       {/* Row 1: UEFI Boot-Path Rail + Full Horizontal Disk Strip */}
       <div class="strip-wrap">
         {/* Explicit UEFI -> Active Slot Boot Pointer Rail */}
-        <div class={`boot-rail rail-${bootPointer().tone}`} aria-live="polite">
+        <div
+          class={`boot-rail rail-${bootPointer().tone} focus-${focusMap().rail} ${isBootRailFlowing() ? 'is-flowing' : ''}`}
+          aria-live="polite"
+        >
           <div class="rail-cell rail-origin">
             <span class="rail-origin-dot" aria-hidden="true" />
             <span class="rail-origin-line" aria-hidden="true" />
@@ -462,7 +696,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
 
         {/* Disk Strip: UEFI | Slot A (IFS_A + ROOT_A) | Slot B (IFS_B + ROOT_B) | /data */}
         <div class="strip-grid">
-          <div class="disk-group">
+          <div class={`disk-group focus-${focusMap().uefi}`}>
             <div class="group-head">
               <b>UEFI</b>
             </div>
@@ -477,7 +711,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
           {renderSlotGroup('A')}
           {renderSlotGroup('B')}
 
-          <div class="disk-group">
+          <div class={`disk-group focus-${focusMap().data}`}>
             <div class="group-head">
               <b>/data</b>
             </div>
@@ -491,7 +725,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
         </div>
         {/* Row 2: Telemetry aligned directly under UEFI (Watchdog), Slot A, Slot B, and /data (Stamps) */}
         <div class="metrics-row metrics-grid">
-          <div class={`num-block num-wdt rule-${wdtStat().rule} ${wdtStat().armed ? 'is-armed' : ''}`}>
+          <div class={`num-block num-wdt rule-${wdtStat().rule} focus-${focusMap().wdt} ${wdtStat().armed ? 'is-armed' : ''}`}>
             <b class={`num-val tone-${wdtStat().tone}`}>{wdtStat().val}</b>
             <span class="num-cap">{wdtStat().caption}</span>
             <div class="wdt-track" aria-hidden="true">
@@ -499,17 +733,17 @@ export function SystemDiagram(props: SystemDiagramProps) {
             </div>
           </div>
 
-          <div class={`num-block num-slot-a rule-${slotWriteStat('A').rule}`}>
+          <div class={`num-block num-slot-a rule-${slotWriteStat('A').rule} focus-${focusMap().slotA}`}>
             <b class={`num-val tone-${slotWriteStat('A').tone}`}>{slotWriteStat('A').val}</b>
             <span class="num-cap">{slotWriteStat('A').caption}</span>
           </div>
 
-          <div class={`num-block num-slot-b rule-${slotWriteStat('B').rule}`}>
+          <div class={`num-block num-slot-b rule-${slotWriteStat('B').rule} focus-${focusMap().slotB}`}>
             <b class={`num-val tone-${slotWriteStat('B').tone}`}>{slotWriteStat('B').val}</b>
             <span class="num-cap">{slotWriteStat('B').caption}</span>
           </div>
 
-          <div class="metrics-col-data">
+          <div class={`metrics-col-data focus-${focusMap().data}`}>
             <Show when={props.rejectionStamps.length > 0}>
               <div class="stamps" aria-live="polite">
                 <For each={props.rejectionStamps}>
@@ -532,6 +766,11 @@ export function SystemDiagram(props: SystemDiagramProps) {
       <EventLedger
         state={props.state}
         wdtRemainingSec={wdtLedgerSec()}
+        spotlightActive={focusMap().ledgerSpotlight}
+        focusLevel={focusMap().ledger}
+        livePulseTone={ledgerLivePulse()}
+        activityTone={ledgerActivityTone()}
+        powerCutWaiting={phase().kind === 'power_cut'}
       />
     </section>
   );

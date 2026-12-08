@@ -6,6 +6,11 @@ import type { AuditEvent, ConsoleSnapshot } from '../types';
 interface EventLedgerProps {
   state: ConsoleSnapshot;
   wdtRemainingSec: number | null;
+  spotlightActive?: boolean;
+  focusLevel?: 'focus' | 'secondary' | 'dim';
+  livePulseTone?: 'ok' | 'acc' | 'warn' | 'bad' | null;
+  activityTone?: 'acc' | 'warn' | 'bad' | null;
+  powerCutWaiting?: boolean;
 }
 
 const FALLBACK_EVENT: AuditEvent = {
@@ -433,13 +438,17 @@ export function EventLedger(props: EventLedgerProps) {
       return `${ev.detail}${wdtSuffix}`;
     }
 
+    if (props.powerCutWaiting && ev.level === 'error') {
+      return `${ev.detail} · waiting for power restore`;
+    }
+
     return ev.detail;
   };
 
   const showJumpLive = () => !followLive() || selectedId() !== null;
 
   return (
-    <div class="event-ledger" aria-label="Live event ledger">
+    <div class={`event-ledger focus-${props.focusLevel ?? 'focus'}`} aria-label="Live event ledger">
       <span class="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {liveAnnouncement()}
       </span>
@@ -455,7 +464,7 @@ export function EventLedger(props: EventLedgerProps) {
 
       <div
         ref={viewportRef}
-        class={`ledger-viewport ${!followLive() ? 'is-browsing' : ''} ${selectedId() !== null ? 'has-selection' : ''}`}
+        class={`ledger-viewport ${props.spotlightActive ? 'is-spotlight' : ''} ${!followLive() ? 'is-browsing' : ''} ${selectedId() !== null ? 'has-selection' : ''}`}
         style={{
           '--fade-top-alpha': fadeTopAlpha().toFixed(3),
           '--fade-bot-alpha': fadeBotAlpha().toFixed(3),
@@ -484,8 +493,18 @@ export function EventLedger(props: EventLedgerProps) {
                   onClick={(e) => handleSelectItem(ev, idx(), e.currentTarget)}
                 >
                   <div class="ledger-body">
-                    <span class="ledger-title">{ev.title}</span>
+                    <span class="ledger-title">
+                      <Show when={isLast() && props.livePulseTone}>
+                        <span class={`ledger-live-dot pulse-${props.livePulseTone}`} aria-hidden="true" />
+                      </Show>
+                      {ev.title}
+                    </span>
                     <span class="ledger-detail">{liveDetailFor(ev, isLast())}</span>
+                    <Show when={isLast() && props.activityTone}>
+                      <div class={`ledger-activity-track activity-${props.activityTone}`} aria-hidden="true">
+                        <div class="ledger-activity-bar" />
+                      </div>
+                    </Show>
                   </div>
                   <Show when={ev.ts}>
                     <span class="ledger-ts mono">{ev.ts}</span>

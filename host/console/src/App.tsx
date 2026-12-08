@@ -12,7 +12,7 @@ import {
 import { HeaderBar } from './components/HeaderBar';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { ScenarioGuide } from './components/ScenarioGuide';
-import { SystemDiagram } from './components/SystemDiagram';
+import { SystemDiagram, type DemoFocusOverride } from './components/SystemDiagram';
 import {
   getActiveSlot,
   getMinEpoch,
@@ -86,8 +86,20 @@ const EMPTY_COMPLETED: Record<ScenarioId, boolean> = {
   '05_powercut': false,
 };
 
+declare global {
+  interface Window {
+    __qguardDemo?: {
+      setFocus: (override: DemoFocusOverride | null) => void;
+      setSnapshot: (snapshot: ConsoleSnapshot | null) => void;
+    };
+  }
+}
+
 export function App() {
   const [state, setState] = createStore<ConsoleSnapshot>(structuredClone(INITIAL_STATE));
+  const [demoSnapshot, setDemoSnapshot] = createSignal<ConsoleSnapshot | null>(null);
+  const [demoFocus, setDemoFocus] = createSignal<DemoFocusOverride | null>(null);
+  const activeState = () => demoSnapshot() ?? state;
   const [serialLines, setSerialLines] = createSignal<SerialLine[]>([]);
   const [sseConnected, setSseConnected] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
@@ -134,7 +146,15 @@ export function App() {
       onSerialReset: () => setSerialLines([]),
     });
 
-    onCleanup(disconnect);
+    window.__qguardDemo = {
+      setFocus: (override) => setDemoFocus(override),
+      setSnapshot: (snapshot) => setDemoSnapshot(snapshot),
+    };
+
+    onCleanup(() => {
+      disconnect();
+      delete window.__qguardDemo;
+    });
   });
 
   createEffect(() => {
@@ -390,7 +410,11 @@ export function App() {
       />
 
       <main class="editorial-main">
-        <SystemDiagram state={state} rejectionStamps={rejectionStamps()} />
+        <SystemDiagram
+          state={activeState()}
+          rejectionStamps={rejectionStamps()}
+          focusOverride={demoFocus()}
+        />
         <ScenarioGuide
           state={state}
           selectedId={selectedId()}
