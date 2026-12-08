@@ -33,6 +33,8 @@ interface SlotVisual {
   pulse: PulseTone;
   ifsPct: number;
   rootPct: number;
+  ifsWritePct: number | null;
+  rootWritePct: number | null;
   ifsBusy: boolean;
   rootBusy: boolean;
   bootSweep: boolean;
@@ -40,6 +42,7 @@ interface SlotVisual {
   rootSub: string;
   cutInIfsPct: number | null;
   cutInRootPct: number | null;
+  isCutLayer: boolean;
   liveCut: boolean;
   frozenPulse: boolean;
 }
@@ -228,15 +231,15 @@ export function SystemDiagram(props: SystemDiagramProps) {
         target: ph.bootingSlot,
         tone: 'bad' as const,
         label: 'Trial failed · resetting',
-        fallbackSlot: ph.activeSlot,
+        fallbackSlot: ph.activeSlot !== ph.bootingSlot ? ph.activeSlot : null,
       };
     }
     if (ph.kind === 'trial_boot' && ph.bootingSlot) {
       return {
         target: ph.bootingSlot,
         tone: 'warn' as const,
-        label: 'Boots from here · trial',
-        fallbackSlot: ph.activeSlot,
+        label: 'Watching new update',
+        fallbackSlot: ph.activeSlot !== ph.bootingSlot ? ph.activeSlot : null,
       };
     }
     if (ph.kind === 'rollback') {
@@ -303,40 +306,45 @@ export function SystemDiagram(props: SystemDiagramProps) {
             ? epochToVersion(slotEpoch)
             : 'empty';
 
-    // 1. Actively writing sectors to spare slot
+    // 1. Actively writing sectors to spare slot (mount fresh cyan write layer at 0% over dim base)
     if (isWriting) {
       const tr = transfer();
       const done = tr.bytes_written;
       const ifsTot = tr.ifs_size || 5440000;
-      const rootTot = tr.root_size || 33554432;
+      const rootTot = tr.root_size || 0;
       const ifsDone = Math.min(done, ifsTot);
       const rootDone = Math.max(0, done - ifsTot);
-      const ifsPct = Math.max(0, Math.min(100, (ifsDone / ifsTot) * 100));
-      const rootPct = rootTot > 0 && done > ifsTot ? Math.max(0, Math.min(100, (rootDone / rootTot) * 100)) : 0;
+      const ifsWritePct = Math.max(0, Math.min(100, (ifsDone / ifsTot) * 100));
+      const rootWritePct =
+        rootTot > 0 && done > ifsTot ? Math.max(0, Math.min(100, (rootDone / rootTot) * 100)) : 0;
       const bundle = props.state.bundles.find((b) => b.id === tr.bundle_id);
       const verLabel = bundle?.version && bundle.version !== 'missing'
         ? `v${bundle.version}`
         : tr.bundle_id || 'updating';
+      const hadPrior = slotEpoch > 0;
 
       return {
         version: verLabel,
         status: 'receiving update',
-        tone: 'acc',
+        tone: 'idle',
         pulse: 'acc',
-        ifsPct,
-        rootPct,
-        ifsBusy: ifsPct < 100,
-        rootBusy: ifsPct >= 100 && rootPct < 100,
+        ifsPct: hadPrior ? 100 : 0,
+        rootPct: hadPrior ? 100 : 0,
+        ifsWritePct,
+        rootWritePct: rootTot > 0 ? rootWritePct : null,
+        ifsBusy: ifsWritePct < 100,
+        rootBusy: rootTot > 0 && ifsWritePct >= 100 && rootWritePct < 100,
         bootSweep: false,
-        ifsSub: ifsPct >= 100 ? formatBytes(ifsTot) : `${formatBytes(ifsDone)} / ${formatBytes(ifsTot)}`,
+        ifsSub: ifsWritePct >= 100 ? formatBytes(ifsTot) : `${formatBytes(ifsDone)} / ${formatBytes(ifsTot)}`,
         rootSub:
-          rootPct > 0
-            ? `${formatBytes(rootDone)} / ${formatBytes(rootTot)}`
-            : rootTot > 0
-              ? 'Queued · 32 MiB'
-              : 'IFS only',
+          rootTot <= 0
+            ? 'Kept · 32 MiB'
+            : rootWritePct > 0
+              ? `${formatBytes(rootDone)} / ${formatBytes(rootTot)}`
+              : 'Queued · 32 MiB',
         cutInIfsPct: null,
         cutInRootPct: null,
+        isCutLayer: false,
         liveCut: false,
         frozenPulse: false,
       };
@@ -352,6 +360,8 @@ export function SystemDiagram(props: SystemDiagramProps) {
         pulse: 'bad',
         ifsPct: 100,
         rootPct: 100,
+        ifsWritePct: null,
+        rootWritePct: null,
         ifsBusy: false,
         rootBusy: false,
         bootSweep: false,
@@ -359,6 +369,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
         rootSub: failedCheck ? 'Self-test failed' : '32 MiB',
         cutInIfsPct: null,
         cutInRootPct: null,
+        isCutLayer: false,
         liveCut: false,
         frozenPulse: true,
       };
@@ -375,11 +386,13 @@ export function SystemDiagram(props: SystemDiagramProps) {
             : 'trial';
       return {
         version: verLabel,
-        status: bp().stage === 'verify' ? 'running self-test' : 'trial boot',
+        status: bp().stage === 'verify' ? 'running self-test' : 'verifying',
         tone: 'warn',
         pulse: 'warn',
         ifsPct: 100,
         rootPct: 100,
+        ifsWritePct: null,
+        rootWritePct: null,
         ifsBusy: false,
         rootBusy: false,
         bootSweep: true,
@@ -387,6 +400,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
         rootSub: '32 MiB',
         cutInIfsPct: null,
         cutInRootPct: null,
+        isCutLayer: false,
         liveCut: false,
         frozenPulse: false,
       };
@@ -411,6 +425,8 @@ export function SystemDiagram(props: SystemDiagramProps) {
         pulse: isLiveCut ? 'bad' : null,
         ifsPct,
         rootPct,
+        ifsWritePct: null,
+        rootWritePct: null,
         ifsBusy: false,
         rootBusy: false,
         bootSweep: false,
@@ -418,6 +434,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
         rootSub: rootDone > 0 ? `Cut at ${formatBytes(rootDone)}` : 'Unwritten · 32 MiB',
         cutInIfsPct: cutInIfs ? ifsPct : null,
         cutInRootPct: cutInIfs ? null : rootPct,
+        isCutLayer: true,
         liveCut: isLiveCut,
         frozenPulse: false,
       };
@@ -454,6 +471,8 @@ export function SystemDiagram(props: SystemDiagramProps) {
         pulse: activePulse,
         ifsPct: 100,
         rootPct: 100,
+        ifsWritePct: null,
+        rootWritePct: null,
         ifsBusy: false,
         rootBusy: false,
         bootSweep: ph.kind === 'booting' || isRollbackHere,
@@ -461,27 +480,34 @@ export function SystemDiagram(props: SystemDiagramProps) {
         rootSub: '32 MiB',
         cutInIfsPct: null,
         cutInRootPct: null,
+        isCutLayer: false,
         liveCut: false,
         frozenPulse: false,
       };
     }
 
-    // 5b. Newly staged TRIAL slot awaiting reboot (never mislabel as rolled back!)
+    // 5b. Newly staged TRIAL slot awaiting reboot (never mislabel as rolled back; respect IFS-only root_size)
     if (isStagedPending) {
+      const tr = transfer();
+      const wroteRoot = tr.target_slot === slot ? tr.root_size > 0 : true;
+      const hadPrior = slotEpoch > 0;
       return {
         version: knownVersion === 'empty' ? 'staged' : knownVersion,
         status: 'staged · ready to reboot',
-        tone: 'acc',
+        tone: 'idle',
         pulse: 'acc',
-        ifsPct: 100,
-        rootPct: 100,
+        ifsPct: hadPrior ? 100 : 0,
+        rootPct: hadPrior ? 100 : 0,
+        ifsWritePct: 100,
+        rootWritePct: wroteRoot ? 100 : null,
         ifsBusy: false,
         rootBusy: false,
         bootSweep: false,
         ifsSub: ifsNominal,
-        rootSub: '32 MiB',
+        rootSub: wroteRoot ? '32 MiB' : 'Kept · 32 MiB',
         cutInIfsPct: null,
         cutInRootPct: null,
+        isCutLayer: false,
         liveCut: false,
         frozenPulse: false,
       };
@@ -496,6 +522,8 @@ export function SystemDiagram(props: SystemDiagramProps) {
       pulse: null,
       ifsPct: filled ? 100 : 0,
       rootPct: filled ? 100 : 0,
+      ifsWritePct: null,
+      rootWritePct: null,
       ifsBusy: false,
       rootBusy: false,
       bootSweep: false,
@@ -503,6 +531,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
       rootSub: '32 MiB',
       cutInIfsPct: null,
       cutInRootPct: null,
+      isCutLayer: false,
       liveCut: false,
       frozenPulse: false,
     };
@@ -542,6 +571,20 @@ export function SystemDiagram(props: SystemDiagramProps) {
         caption: `written to trial Slot ${slot}`,
         tone,
         rule: tone,
+      };
+    }
+    if (
+      !isActive &&
+      meta()?.state === 'TRIAL' &&
+      meta()?.pending_slot === slot &&
+      tr.bytes_written > 0 &&
+      tr.target_slot === slot
+    ) {
+      return {
+        val: formatMiBCompact(tr.bytes_written),
+        caption: `staged on Slot ${slot}`,
+        tone: 'acc' as const,
+        rule: 'acc' as const,
       };
     }
     if (isActive) {
@@ -633,10 +676,26 @@ export function SystemDiagram(props: SystemDiagramProps) {
 
         <div class="bars">
           <div class="bar bar-ifs">
-            <div
-              class={`bar-fill fill-${vis().tone} ${vis().ifsBusy ? 'busy' : ''}`}
-              style={{ width: `${vis().ifsPct}%` }}
-            />
+            <Show
+              when={!vis().isCutLayer}
+              fallback={
+                <div
+                  class={`bar-fill bar-fill-cut fill-${vis().tone}`}
+                  style={{ width: `${vis().ifsPct}%` }}
+                />
+              }
+            >
+              <div
+                class={`bar-fill fill-${vis().tone}`}
+                style={{ width: `${vis().ifsPct}%` }}
+              />
+            </Show>
+            <Show when={vis().ifsWritePct !== null}>
+              <div
+                class={`bar-fill bar-fill-write fill-acc ${vis().ifsBusy ? 'busy' : ''}`}
+                style={{ width: `${vis().ifsWritePct}%` }}
+              />
+            </Show>
             <Show when={vis().cutInIfsPct !== null}>
               <div class={`cut ${vis().liveCut ? 'is-live-cut' : ''}`} style={{ left: `${vis().cutInIfsPct}%` }} />
             </Show>
@@ -647,10 +706,26 @@ export function SystemDiagram(props: SystemDiagramProps) {
           </div>
 
           <div class="bar bar-root">
-            <div
-              class={`bar-fill fill-${vis().tone} ${vis().rootBusy ? 'busy' : ''}`}
-              style={{ width: `${vis().rootPct}%` }}
-            />
+            <Show
+              when={!vis().isCutLayer}
+              fallback={
+                <div
+                  class={`bar-fill bar-fill-cut fill-${vis().tone}`}
+                  style={{ width: `${vis().rootPct}%` }}
+                />
+              }
+            >
+              <div
+                class={`bar-fill fill-${vis().tone}`}
+                style={{ width: `${vis().rootPct}%` }}
+              />
+            </Show>
+            <Show when={vis().rootWritePct !== null}>
+              <div
+                class={`bar-fill bar-fill-write fill-acc ${vis().rootBusy ? 'busy' : ''}`}
+                style={{ width: `${vis().rootWritePct}%` }}
+              />
+            </Show>
             <Show when={vis().cutInRootPct !== null}>
               <div class={`cut ${vis().liveCut ? 'is-live-cut' : ''}`} style={{ left: `${vis().cutInRootPct}%` }} />
             </Show>
@@ -671,22 +746,23 @@ export function SystemDiagram(props: SystemDiagramProps) {
     >
       {/* Row 1: UEFI Boot-Path Rail + Full Horizontal Disk Strip */}
       <div class="strip-wrap">
-        {/* Explicit UEFI -> Active Slot Boot Pointer Rail */}
+        {/* Explicit UEFI -> Active Slot Boot Pointer Rail (single continuous beam, zero seam) */}
         <div
           class={`boot-rail rail-${bootPointer().tone} focus-${focusMap().rail} ${isBootRailFlowing() ? 'is-flowing' : ''}`}
           aria-live="polite"
         >
           <div class="rail-cell rail-origin">
             <span class="rail-origin-dot" aria-hidden="true" />
-            <span class="rail-origin-line" aria-hidden="true" />
             <span class="rail-origin-stem" aria-hidden="true" />
           </div>
 
-          <div class="rail-cell rail-track">
-            <div class={`rail-carriage ${bootPointer().target === 'B' ? 'is-slot-b' : 'is-slot-a'}`}>
-              <div class={`boot-flag flag-${bootPointer().tone}`}>
-                <span class="boot-caret" aria-hidden="true">▼</span>
-                <span>{bootPointer().label}</span>
+          <div class="rail-beam-wrap">
+            <div class="rail-cell rail-track">
+              <div class={`rail-carriage ${bootPointer().target === 'B' ? 'is-slot-b' : 'is-slot-a'}`}>
+                <div class={`boot-flag flag-${bootPointer().tone}`}>
+                  <span class="boot-caret" aria-hidden="true">▼</span>
+                  <span>{bootPointer().label}</span>
+                </div>
               </div>
             </div>
           </div>

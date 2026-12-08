@@ -143,6 +143,12 @@ export function deriveConsolePhase(state: ConsoleSnapshot): ConsolePhase {
     return { kind: 'rollback', activeSlot, writingSlot: null, bootingSlot: slot };
   }
   if (vmState === 'booting') {
+    // Once qguard-verify has printed COMMITTED and disarmed WDT, transition atomically
+    // to online so the 150ms poll gap never renders a half-trial frame with Fallback on the new slot.
+    if (bp.stage === 'committed') {
+      const committedSlot = bp.booting_slot ?? activeSlot;
+      return { kind: 'online', activeSlot: committedSlot, writingSlot: null, bootingSlot: null };
+    }
     const meta = state.target?.meta ?? state.disk_meta;
     const isTrial = bp.boot_mode === 'TRIAL' || meta?.state === 'TRIAL';
     if (isTrial) {

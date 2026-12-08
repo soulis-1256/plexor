@@ -201,10 +201,10 @@ $(BUILD)/update-v3.0.0.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $(
 	    --ifs $(BUILD)/OS_V3.EFI --root $(BUILD)/root_v3.img --out $@
 	$(BUILD)/qguard-bundle verify --pub $(BUILD)/dev-keys/pub.pem $@
 
-$(BUILD)/update-v2-hang.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/SLOT_B_HANG.EFI
+$(BUILD)/update-v2-hang.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/SLOT_B_HANG.EFI $(BUILD)/root_v3.img
 	$(BUILD)/qguard-bundle sign --priv $(BUILD)/dev-keys/priv.pem \
-	    --version 2.0.0-hang --epoch 3 --tries 1 --wdt 6 \
-	    --ifs $(BUILD)/SLOT_B_HANG.EFI --out $@
+	    --version 3.0.0-hang --epoch 3 --tries 1 --wdt 6 \
+	    --ifs $(BUILD)/SLOT_B_HANG.EFI --root $(BUILD)/root_v3.img --out $@
 	$(BUILD)/qguard-bundle verify --pub $(BUILD)/dev-keys/pub.pem $@
 
 $(BUILD)/update-v2-badcheck.qgb: $(BUILD)/qguard-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/OS_V2.EFI $(BUILD)/root_v2_badcheck.img

@@ -220,7 +220,6 @@ select:focus-visible {
   .spin,
   .status-pulse,
   .ledger-live-dot,
-  .boot-rail.is-flowing .rail-origin-line,
   .boot-rail.is-flowing .rail-carriage::before,
   .slot-group.is-boot-sweeping .bars::before,
   .slot-group.is-boot-sweeping .bars::after,
@@ -473,8 +472,7 @@ select:focus-visible {
   transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1), filter 380ms ease;
 }
 
-/* Sleek single luminous comet gliding along solid UEFI -> Slot rail during boot / trial / rollback */
-.boot-rail.is-flowing .rail-origin-line,
+/* Sleek single continuous comet gliding from UEFI origin dot straight to boot head (zero seam) */
 .boot-rail.is-flowing .rail-carriage::before {
   height: 2px;
   background-color: color-mix(in srgb, var(--rail) 55%, var(--paper));
@@ -519,6 +517,12 @@ select:focus-visible {
   align-items: center;
 }
 
+.rail-origin {
+  grid-column: 1;
+  grid-row: 1;
+  z-index: 2;
+}
+
 .rail-origin-dot {
   position: absolute;
   left: 20px;
@@ -541,21 +545,26 @@ select:focus-visible {
   transition: background 220ms ease;
 }
 
-.rail-origin-line {
-  position: absolute;
-  left: 20px;
-  right: -11px;
-  top: 50%;
-  height: 2px;
-  transform: translateY(-50%);
-  background: var(--rail);
-  transition: background 220ms ease;
+/* Single continuous clipping viewport from x=20px (UEFI dot center) across Slot A + Slot B */
+.rail-beam-wrap {
+  grid-column: 1 / 4;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: minmax(186px, 16fr) minmax(240px, 44fr) minmax(240px, 44fr);
+  gap: 10px;
+  height: 100%;
+  z-index: 1;
+  clip-path: inset(-12px -200px -12px 20px);
 }
 
 /* Spans Slot A + 10px gap + Slot B (2W + 10px) so 50% + 5px is the exact left edge of Slot B */
 .rail-track {
   grid-column: 2 / 4;
-  clip-path: inset(-12px -200px -12px 0);
+}
+
+.rail-data {
+  grid-column: 4;
+  grid-row: 1;
 }
 
 .rail-carriage {
@@ -875,6 +884,16 @@ select:focus-visible {
   bottom: 0;
   opacity: 0.92;
   transition: width 160ms linear, background-color 240ms ease;
+}
+
+.bar-fill-write {
+  z-index: 1;
+  transition: width 55ms linear;
+}
+
+.bar-fill-cut {
+  z-index: 1;
+  transition: background-color 220ms ease;
 }
 
 .fill-ok {
