@@ -510,6 +510,11 @@ select:focus-visible {
   --on-rail: var(--on-bad);
 }
 
+.boot-rail.is-power-off {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
 .rail-cell {
   position: relative;
   height: 100%;

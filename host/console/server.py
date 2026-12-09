@@ -93,6 +93,14 @@ def now_hms() -> str:
     return datetime.now().strftime("%H:%M:%S")
 
 
+def format_short_ver(raw: str | None) -> str:
+    txt = (raw or "").strip()
+    m = re.match(r"^v?(\d+)(?:\.0\.0)?(?:-.*)?$", txt, re.IGNORECASE)
+    if m:
+        return f"v{m.group(1)}"
+    return txt if txt.startswith("v") else (f"v{txt}" if txt else "?")
+
+
 def alloc_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -670,7 +678,7 @@ class MissionControlController:
                 f"[CONSOLE] Pushing '{label}' ({len(data)} bytes) -> QNX Slot {target_slot} (reboot={int(reboot)})"
             )
             size_mib = payload_total / (1024 * 1024)
-            ver_tag = f"v{hdr_version}" if hdr_version and not hdr_version.startswith("v") else (hdr_version or label)
+            ver_tag = format_short_ver(hdr_version) if hdr_version else label
             if tamper == "signature":
                 self._record_event(
                     "info",
@@ -1230,30 +1238,30 @@ class MissionControlController:
                                         self._last_boot_reason = "online"
                                         run_slot = str(st.get("running_slot", "A"))
                                         other_slot = "B" if run_slot == "A" else "A"
-                                        run_ver = str(st.get("version", "?"))
+                                        run_ver = format_short_ver(str(st.get("version", "?")))
                                         if was_committed:
                                             self._record_event(
                                                 "ok",
                                                 "Update committed",
-                                                f"Slot {run_slot} is now running v{run_ver} · watchdog disarmed",
+                                                f"Slot {run_slot} is now running {run_ver} · watchdog disarmed",
                                             )
                                         elif was_rollback:
                                             self._record_event(
                                                 "ok",
                                                 f"Slot {run_slot} running again",
-                                                f"v{run_ver} restored automatically · /data untouched",
+                                                f"{run_ver} restored automatically · /data untouched",
                                             )
                                         elif was_cut_recovery:
                                             self._record_event(
                                                 "ok",
                                                 "Recovered. Running slot intact",
-                                                f"Slot {run_slot} running v{run_ver} · half-written Slot {other_slot} ignored",
+                                                f"Slot {run_slot} running {run_ver} · incomplete Slot {other_slot} ignored",
                                             )
                                         else:
                                             self._record_event(
                                                 "ok",
                                                 f"Slot {run_slot} running",
-                                                f"v{run_ver} confirmed · /data mounted · ready for updates",
+                                                f"{run_ver} confirmed · /data mounted · ready for updates",
                                             )
                                     ota = st.get("ota", {})
                                     if self._ota_pushing and ota.get("in_progress"):

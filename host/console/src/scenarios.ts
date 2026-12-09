@@ -165,11 +165,14 @@ export function deriveConsolePhase(state: ConsoleSnapshot): ConsolePhase {
 }
 
 export function epochToVersion(epoch: number): string {
-  if (epoch === 1) return 'v1.0.0';
-  if (epoch === 2) return 'v2.0.0';
-  if (epoch === 3) return 'v3.0.0';
-  if (epoch > 3) return `v${epoch}.0.0`;
+  if (epoch >= 1) return `v${epoch}`;
   return 'Standby (Empty)';
+}
+
+export function formatShortVersion(raw: string): string {
+  const m = /^v?(\d+)(?:\.0\.0)?(?:-.*)?$/i.exec(raw.trim());
+  if (m) return `v${m[1]}`;
+  return raw.startsWith('v') ? raw : `v${raw}`;
 }
 
 export function getNextSafeUpdateBundle(state: ConsoleSnapshot): {

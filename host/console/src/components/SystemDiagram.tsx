@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { formatBytes } from '../api';
-import { deriveConsolePhase, epochToVersion } from '../scenarios';
+import { deriveConsolePhase, epochToVersion, formatShortVersion } from '../scenarios';
 import type { ConsoleSnapshot, RejectionStamp, SlotName } from '../types';
 import { EventLedger } from './EventLedger';
 
@@ -226,12 +226,22 @@ export function SystemDiagram(props: SystemDiagramProps) {
   // Which slot UEFI currently points to (confirmed active, or trial slot during trial/fault)
   const bootPointer = () => {
     const ph = phase();
+    if (ph.kind === 'power_cut' || ph.kind === 'off') {
+      return {
+        target: null as SlotName | null,
+        tone: 'ok' as const,
+        label: null as string | null,
+        fallbackSlot: null as SlotName | null,
+        poweredOff: true,
+      };
+    }
     if (ph.kind === 'boot_fault' && ph.bootingSlot) {
       return {
         target: ph.bootingSlot,
         tone: 'bad' as const,
         label: 'Trial failed · resetting',
         fallbackSlot: ph.activeSlot !== ph.bootingSlot ? ph.activeSlot : null,
+        poweredOff: false,
       };
     }
     if (ph.kind === 'trial_boot' && ph.bootingSlot) {
@@ -240,22 +250,19 @@ export function SystemDiagram(props: SystemDiagramProps) {
         tone: 'warn' as const,
         label: 'Watching new update',
         fallbackSlot: ph.activeSlot !== ph.bootingSlot ? ph.activeSlot : null,
+        poweredOff: false,
       };
     }
     if (ph.kind === 'rollback') {
+      const m = meta();
+      const restoredEpoch = ph.activeSlot === 'A' ? (m?.slot_a_epoch ?? 1) : (m?.slot_b_epoch ?? 1);
+      const ver = restoredEpoch > 0 ? epochToVersion(restoredEpoch) : `Slot ${ph.activeSlot}`;
       return {
         target: ph.activeSlot,
         tone: 'warn' as const,
-        label: 'Rolling back here',
+        label: `Rolling back to ${ver}`,
         fallbackSlot: null as SlotName | null,
-      };
-    }
-    if (ph.kind === 'power_cut') {
-      return {
-        target: ph.activeSlot,
-        tone: 'bad' as const,
-        label: `Power off · Slot ${ph.activeSlot} intact`,
-        fallbackSlot: null as SlotName | null,
+        poweredOff: false,
       };
     }
     if (ph.kind === 'booting') {
@@ -265,6 +272,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
         tone: 'acc' as const,
         label: recoveringCut ? 'Power restored · booting' : 'Booting from here',
         fallbackSlot: null as SlotName | null,
+        poweredOff: false,
       };
     }
     return {
@@ -272,6 +280,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
       tone: 'ok' as const,
       label: 'Boots from here',
       fallbackSlot: null as SlotName | null,
+      poweredOff: false,
     };
   };
 
@@ -299,12 +308,10 @@ export function SystemDiagram(props: SystemDiagramProps) {
 
     const knownVersion =
       props.state.target?.running_slot === slot
-        ? `v${props.state.target.version}`
-        : isUncommittedRemnant
-          ? 'rolled back'
-          : slotEpoch > 0
-            ? epochToVersion(slotEpoch)
-            : 'empty';
+        ? formatShortVersion(props.state.target.version)
+        : slotEpoch > 0
+          ? epochToVersion(slotEpoch)
+          : 'empty';
 
     // 1. Actively writing sectors to spare slot (mount fresh cyan write layer at 0% over dim base)
     if (isWriting) {
@@ -319,7 +326,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
         rootTot > 0 && done > ifsTot ? Math.max(0, Math.min(100, (rootDone / rootTot) * 100)) : 0;
       const bundle = props.state.bundles.find((b) => b.id === tr.bundle_id);
       const verLabel = bundle?.version && bundle.version !== 'missing'
-        ? `v${bundle.version}`
+        ? formatShortVersion(bundle.version)
         : tr.bundle_id || 'updating';
       const hadPrior = slotEpoch > 0;
 
@@ -380,7 +387,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
       const bundle = props.state.bundles.find((b) => b.id === transfer().bundle_id);
       const verLabel =
         bundle?.version && bundle.version !== 'missing'
-          ? `v${bundle.version}`
+          ? formatShortVersion(bundle.version)
           : slotEpoch > 0
             ? epochToVersion(slotEpoch)
             : 'trial';
@@ -418,9 +425,15 @@ export function SystemDiagram(props: SystemDiagramProps) {
       const cutInIfs = rootDone <= 0;
       const isLiveCut = ph.kind === 'power_cut';
 
+      const cutBundle = props.state.bundles.find((b) => b.id === transfer().bundle_id);
+      const cutVer =
+        cutBundle?.version && cutBundle.version !== 'missing'
+          ? formatShortVersion(cutBundle.version)
+          : epochToVersion(minEpoch + 1);
+
       return {
-        version: 'incomplete',
-        status: isLiveCut ? 'half-written' : 'half-written · ignored',
+        version: cutVer,
+        status: isLiveCut ? 'incomplete' : 'incomplete · ignored',
         tone: isLiveCut ? 'bad' : 'idle',
         pulse: isLiveCut ? 'bad' : null,
         ifsPct,
@@ -590,7 +603,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
     if (isActive) {
       const caption =
         ph.kind === 'power_cut'
-          ? `untouched · Slot ${slot} intact`
+          ? `written to active Slot ${slot}`
           : ph.kind === 'trial_boot' || ph.kind === 'boot_fault'
             ? `untouched · fallback Slot ${slot}`
             : ph.kind === 'rollback'
@@ -748,7 +761,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
       <div class="strip-wrap">
         {/* Explicit UEFI -> Active Slot Boot Pointer Rail (single continuous beam, zero seam) */}
         <div
-          class={`boot-rail rail-${bootPointer().tone} focus-${focusMap().rail} ${isBootRailFlowing() ? 'is-flowing' : ''}`}
+          class={`boot-rail rail-${bootPointer().tone} focus-${focusMap().rail} ${isBootRailFlowing() ? 'is-flowing' : ''} ${bootPointer().poweredOff ? 'is-power-off' : ''}`}
           aria-live="polite"
         >
           <div class="rail-cell rail-origin">
@@ -759,10 +772,12 @@ export function SystemDiagram(props: SystemDiagramProps) {
           <div class="rail-beam-wrap">
             <div class="rail-cell rail-track">
               <div class={`rail-carriage ${bootPointer().target === 'B' ? 'is-slot-b' : 'is-slot-a'}`}>
-                <div class={`boot-flag flag-${bootPointer().tone}`}>
-                  <span class="boot-caret" aria-hidden="true">▼</span>
-                  <span>{bootPointer().label}</span>
-                </div>
+                <Show when={bootPointer().label !== null}>
+                  <div class={`boot-flag flag-${bootPointer().tone}`}>
+                    <span class="boot-caret" aria-hidden="true">▼</span>
+                    <span>{bootPointer().label}</span>
+                  </div>
+                </Show>
               </div>
             </div>
           </div>
