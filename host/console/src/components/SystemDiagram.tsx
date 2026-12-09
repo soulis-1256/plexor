@@ -270,7 +270,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
       return {
         target: ph.bootingSlot ?? ph.activeSlot,
         tone: 'acc' as const,
-        label: recoveringCut ? 'Power restored · booting' : 'Booting from here',
+        label: recoveringCut ? 'Power restored' : 'Booting from here',
         fallbackSlot: null as SlotName | null,
         poweredOff: false,
       };
@@ -433,7 +433,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
 
       return {
         version: cutVer,
-        status: isLiveCut ? 'incomplete' : 'incomplete · ignored',
+        status: 'incomplete',
         tone: isLiveCut ? 'bad' : 'idle',
         pulse: isLiveCut ? 'bad' : null,
         ifsPct,
@@ -456,18 +456,15 @@ export function SystemDiagram(props: SystemDiagramProps) {
     // 5. Confirmed active slot (running / intact / fallback / booting)
     if (isActive) {
       const isTrialOther = ph.kind === 'trial_boot' || ph.kind === 'boot_fault';
-      const isColdRecovering = ph.kind === 'booting' && stain().slot !== null;
       const statusText = isRollbackHere
-        ? 'rolling back'
+        ? 'restoring'
         : ph.kind === 'power_cut'
           ? 'intact'
           : isTrialOther
-            ? 'fallback'
-            : isColdRecovering
-              ? 'powering on · booting'
-              : ph.kind === 'booting'
-                ? 'booting'
-                : 'running';
+            ? 'safe'
+            : ph.kind === 'booting'
+              ? 'booting'
+              : 'running';
 
       const activePulse: PulseTone = isRollbackHere
         ? 'warn'
@@ -506,7 +503,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
       const hadPrior = slotEpoch > 0;
       return {
         version: knownVersion === 'empty' ? 'staged' : knownVersion,
-        status: 'staged · ready to reboot',
+        status: 'ready to reboot',
         tone: 'idle',
         pulse: 'acc',
         ifsPct: hadPrior ? 100 : 0,
@@ -581,7 +578,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
       const tone = ph.kind === 'boot_fault' ? ('bad' as const) : ('warn' as const);
       return {
         val: formatMiBCompact(tr.bytes_written),
-        caption: `written to trial Slot ${slot}`,
+        caption: `written to Slot ${slot}`,
         tone,
         rule: tone,
       };
@@ -605,7 +602,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
         ph.kind === 'power_cut'
           ? `written to active Slot ${slot}`
           : ph.kind === 'trial_boot' || ph.kind === 'boot_fault'
-            ? `untouched · fallback Slot ${slot}`
+            ? `untouched · Slot ${slot}`
             : ph.kind === 'rollback'
               ? `untouched · restoring Slot ${slot}`
               : `written to running Slot ${slot}`;
@@ -619,7 +616,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
     if (st.slot === slot && st.bytes_written > 0) {
       return {
         val: formatMiBCompact(st.bytes_written),
-        caption: `partial cut ignored on Slot ${slot}`,
+        caption: 'cut mid-write · ignored',
         tone: 'mut' as const,
         rule: 'mut' as const,
       };

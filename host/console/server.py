@@ -453,13 +453,13 @@ class MissionControlController:
                 self._record_event(
                     "info",
                     "Cold boot",
-                    "Power restored · bootloader reading dual metadata copies",
+                    "Power restored · checking both slots",
                 )
             else:
                 self._record_event(
                     "info",
                     "Cold boot",
-                    "QEMU Q35 + OVMF starting · bootloader reading metadata copies",
+                    "Machine starting · checking boot slot",
                 )
 
             t = threading.Thread(target=self._serial_reader, args=(proc,), daemon=True)
@@ -593,7 +593,7 @@ class MissionControlController:
             self._self_test_event_id = None
             self._last_boot_reason = "reboot"
             line = self._append_serial("[CONSOLE] Triggered clean QNX sysmgr_reboot() via POST /reboot")
-            self._record_event("info", "Clean reboot", "Triggered QNX sysmgr_reboot() via POST /reboot")
+            self._record_event("info", "Clean reboot", "Rebooting into the new update")
         self._broadcast("serial", {"line": line})
         self.broadcast_state()
         return {"ok": resp.status == 200, "http_status": resp.status, "response": body}
@@ -766,7 +766,7 @@ class MissionControlController:
                                     self._record_event(
                                         "accent",
                                         f"Writing to Slot {target_slot}",
-                                        f"Ed25519 signature valid · running Slot {run_slot} is never written",
+                                        f"Signature verified · running Slot {run_slot} is never touched",
                                     )
                             self.broadcast_state()
                         if observed >= target_confirm:
@@ -780,7 +780,7 @@ class MissionControlController:
             cut_res = self.power_cut(
                 reason=f"Mid-flash SIGKILL while {phase} ({cut_mib:.2f} MiB written to Slot {target_slot})",
                 event_title=f"Power cut at {cut_mib:.1f} MiB",
-                event_detail=f"VM killed with SIGKILL mid-write · running Slot {run_slot} untouched",
+                event_detail=f"Power lost mid-write · running Slot {run_slot} untouched",
             )
             with self._lock:
                 self._disk_stain = {
@@ -882,10 +882,7 @@ class MissionControlController:
             level = "ok"
             ev_title = "Write complete"
             total_mib = (int(self._transfer["total_bytes"]) or len(data)) / (1024 * 1024)
-            ev_detail = (
-                f"{total_mib:.1f} MiB written to Slot {staged_slot} · "
-                f"ping-pong copy {resp_body.get('copy', '?')} staged (seq {resp_body.get('seq', '?')})"
-            )
+            ev_detail = f"{total_mib:.1f} MiB written to Slot {staged_slot} · ready to reboot"
         else:
             err_detail = str(resp_body.get("error", f"HTTP {http_status}"))
             msg = f"Rejected with HTTP {http_status}: {err_detail}"
@@ -981,7 +978,7 @@ class MissionControlController:
                 self._record_event(
                     "error",
                     "Watchdog fired",
-                    "Intel i6300esb forced a hardware reset of the machine",
+                    "Hardware watchdog forced a reset",
                 )
                 changed = True
 
@@ -993,8 +990,8 @@ class MissionControlController:
                 self._meta_recovery_logged = True
                 self._record_event(
                     "ok",
-                    "Metadata copies agree",
-                    "CRC32 checks passed · active slot remained intact across power cut",
+                    "Boot records intact",
+                    "Active slot verified across power cut",
                 )
                 changed = True
 
@@ -1032,13 +1029,13 @@ class MissionControlController:
                 self._record_event(
                     "warn",
                     "Watchdog armed",
-                    f"Intel i6300esb hardware timer running ({wdt_sec}s) before kernel start",
+                    f"Hardware timer running ({wdt_sec}s) before OS starts",
                 )
                 changed = True
 
             if "[QNX-QGUARD] Booting QNX Neutrino 8.0" in text:
                 m_ver = BOOT_VER_RE.search(text)
-                ver_txt = m_ver.group(1) if m_ver else ""
+                ver_txt = format_short_ver(m_ver.group(1)) if m_ver else ""
                 slot_hint = bp["booting_slot"] or (self._disk_meta or {}).get("active_slot", "A")
                 # Keep rollback banner visible until the recovered slot comes online
                 if not bp["rollback_triggered"]:
@@ -1046,7 +1043,7 @@ class MissionControlController:
                 self._record_event(
                     "info",
                     "Kernel starts",
-                    f"QNX Neutrino 8.0 {ver_txt} early boot reached on Slot {slot_hint}".replace("  ", " "),
+                    f"QNX 8.0 {ver_txt} starting on Slot {slot_hint}".replace("  ", " "),
                 )
                 changed = True
             elif "[QNX-SLOT-B-HANG]" in text:
@@ -1073,7 +1070,7 @@ class MissionControlController:
                     self._self_test_event_id = self._record_event(
                         "info",
                         "Self-test runs",
-                        "One-shot qguard-verify validating mounts, network & checks.d hooks",
+                        "Running boot health checks on the new OS",
                     )
                 changed = True
             elif "[qguard-verify] CHECK " in text:
@@ -1090,7 +1087,7 @@ class MissionControlController:
                         total = len(bp["checks"])
                         self._update_event_detail(
                             self._self_test_event_id,
-                            f"qguard-verify · {passed} of {total} checks passed",
+                            f"{passed} of {total} health checks passed",
                         )
                     if not chk_ok:
                         self._record_event(
@@ -1255,7 +1252,7 @@ class MissionControlController:
                                             self._record_event(
                                                 "ok",
                                                 "Recovered. Running slot intact",
-                                                f"Slot {run_slot} running {run_ver} · incomplete Slot {other_slot} ignored",
+                                                f"Slot {run_slot} running {run_ver} · incomplete Slot {other_slot} skipped",
                                             )
                                         else:
                                             self._record_event(
@@ -1279,7 +1276,7 @@ class MissionControlController:
                                                 self._record_event(
                                                     "accent",
                                                     f"Writing to Slot {t_slot}",
-                                                    f"Ed25519 signature valid · running Slot {r_slot} is never written",
+                                                    f"Signature verified · running Slot {r_slot} is never touched",
                                                 )
                 except Exception:
                     with self._lock:
