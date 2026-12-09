@@ -1069,7 +1069,7 @@ class MissionControlController:
                 if bp["boot_mode"] == "TRIAL":
                     self._self_test_event_id = self._record_event(
                         "info",
-                        "Self-test runs",
+                        "Health checks",
                         "Running boot health checks on the new OS",
                     )
                 changed = True
@@ -1092,7 +1092,7 @@ class MissionControlController:
                     if not chk_ok:
                         self._record_event(
                             "error",
-                            "Self-test fails",
+                            "Health check failed",
                             f"Check '{chk_name}' failed · OS booted, app is unhealthy",
                         )
                     changed = True

@@ -630,7 +630,7 @@ def test_8_live_ota_hanging_kernel_wdt_rollback() -> None:
             proc,
             [
                 "STATE=TRIAL -> booting Slot B",
-                "Armed i6300esb hardware watchdog (6s) BEFORE QNX chainload",
+                "Armed i6300esb hardware watchdog (8s) BEFORE QNX chainload",
                 "[QNX-SLOT-B-HANG] Booted broken Slot B trial image!",
                 "PREVIOUS BOOT TRIGGERED WDT RESET!",
                 "TRIAL EXHAUSTED -> AUTOMATIC ROLLBACK TO SLOT A (rollback_count=1)",

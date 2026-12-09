@@ -248,7 +248,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
       return {
         target: ph.bootingSlot,
         tone: 'warn' as const,
-        label: 'Watching new update',
+        label: 'Booting under watchdog',
         fallbackSlot: ph.activeSlot !== ph.bootingSlot ? ph.activeSlot : null,
         poweredOff: false,
       };
@@ -393,7 +393,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
             : 'trial';
       return {
         version: verLabel,
-        status: bp().stage === 'verify' ? 'running self-test' : 'verifying',
+        status: bp().stage === 'verify' ? 'checking health' : 'booting',
         tone: 'warn',
         pulse: 'warn',
         ifsPct: 100,
@@ -645,6 +645,10 @@ export function SystemDiagram(props: SystemDiagramProps) {
         pct: cd.pct,
         armed: true,
       };
+    }
+    if (bp().wdt_armed) {
+      const win = bp().wdt_window_sec || 6;
+      return { val: 'Armed', caption: `${win}s hardware watchdog`, tone: 'warn' as const, rule: 'warn' as const, pct: 100, armed: true };
     }
     if (ph.kind === 'rollback') {
       return { val: 'Fired', caption: 'watchdog reset', tone: 'bad' as const, rule: 'bad' as const, pct: 100, armed: true };
