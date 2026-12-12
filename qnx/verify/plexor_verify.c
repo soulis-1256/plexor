@@ -25,6 +25,7 @@
 #include <limits.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <openssl/pem.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -165,9 +166,12 @@ static int check_system_mount(void)
         return -1;
     }
 
-    char pub[512];
-    if (read_entire_file("/system/etc/plexor_pub.pem", pub, sizeof(pub), NULL) != 0 ||
-        !strstr(pub, "-----BEGIN PUBLIC KEY-----")) {
+    FILE *fp = fopen("/system/etc/plexor_pub.pem", "r");
+    EVP_PKEY *key = fp ? PEM_read_PUBKEY(fp, NULL, NULL, NULL) : NULL;
+    if (fp) fclose(fp);
+    int valid_key = key && EVP_PKEY_get_base_id(key) == EVP_PKEY_ED25519;
+    EVP_PKEY_free(key);
+    if (!valid_key) {
         fprintf(stderr, "[plexor-verify] CHECK system_mount: FAIL (missing/invalid /system/etc/plexor_pub.pem)\n");
         return -1;
     }

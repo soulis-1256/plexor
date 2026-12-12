@@ -7,7 +7,7 @@
  *   [0 .. 191]                    Signed header prefix (little-endian, packed)
  *   [192 .. 255]                  Ed25519 signature over bytes [0 .. 191]
  *   [256 .. 256+ifs_size)         Raw UEFI PE32+ QNX IFS payload (SHA-256 verified)
- *   [256+ifs_size .. +root_size)  Raw QNX6 /system ROOT payload (optional, SHA-256 verified)
+ *   [256+ifs_size .. +root_size)  Raw QNX6 /system ROOT payload (required, SHA-256 verified)
  *
  * Streaming security invariant:
  *   plexord validates magic, bounds, Ed25519 signature, and anti-downgrade epoch
@@ -67,7 +67,7 @@ static inline int plexor_bundle_hdr_validate_basic(const plexor_bundle_hdr_t *h)
     if (h->format_version != PLEXOR_BUNDLE_FORMAT_VERSION) return 0;
     if (h->epoch == 0) return 0;
     if (h->ifs_size == 0 || h->ifs_size > PLEXOR_BUNDLE_MAX_IFS_SIZE) return 0;
-    if (h->root_size > PLEXOR_BUNDLE_MAX_ROOT_SIZE) return 0;
+    if (h->root_size == 0 || h->root_size > PLEXOR_BUNDLE_MAX_ROOT_SIZE) return 0;
     if (h->wdt_timeout_sec != 0 &&
         (h->wdt_timeout_sec < PLEXOR_MIN_WDT_SEC || h->wdt_timeout_sec > PLEXOR_MAX_WDT_SEC)) {
         return 0;

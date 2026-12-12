@@ -349,28 +349,26 @@ plexor_ota_err_t plexor_ota_install_stream(
         return out->err;
     }
 
-    /* 6. Stream-flash INACTIVE ROOT partition (if present) + streaming SHA-256 verification */
-    if (hdr.root_size > 0) {
-        pthread_mutex_lock(&ctx->lock);
-        copy_str_safe(ctx->prog.last_result, sizeof(ctx->prog.last_result), "flashing_root");
-        pthread_mutex_unlock(&ctx->lock);
+    /* 6. Stream-flash INACTIVE ROOT partition + streaming SHA-256 verification */
+    pthread_mutex_lock(&ctx->lock);
+    copy_str_safe(ctx->prog.last_result, sizeof(ctx->prog.last_result), "flashing_root");
+    pthread_mutex_unlock(&ctx->lock);
 
-        uint8_t computed_root_sha[32];
-        if (stream_partition_and_hash(ctx, disk_fd, root_part.byte_offset, hdr.root_size,
-                                      read_fn, stream_ctx, computed_root_sha) != 0) {
-            close(disk_fd);
-            ota_finish_state(ctx, "failed_root_flash", hdr.version_str);
-            out->err = PLEXOR_OTA_ERR_IO;
-            copy_str_safe(out->detail, sizeof(out->detail), "root_stream_write_failed");
-            return out->err;
-        }
-        if (CRYPTO_memcmp(computed_root_sha, hdr.root_sha256, 32) != 0) {
-            close(disk_fd);
-            ota_finish_state(ctx, "rejected_root_hash", hdr.version_str);
-            out->err = PLEXOR_OTA_ERR_BAD_HASH;
-            copy_str_safe(out->detail, sizeof(out->detail), "root_sha256_mismatch");
-            return out->err;
-        }
+    uint8_t computed_root_sha[32];
+    if (stream_partition_and_hash(ctx, disk_fd, root_part.byte_offset, hdr.root_size,
+                                  read_fn, stream_ctx, computed_root_sha) != 0) {
+        close(disk_fd);
+        ota_finish_state(ctx, "failed_root_flash", hdr.version_str);
+        out->err = PLEXOR_OTA_ERR_IO;
+        copy_str_safe(out->detail, sizeof(out->detail), "root_stream_write_failed");
+        return out->err;
+    }
+    if (CRYPTO_memcmp(computed_root_sha, hdr.root_sha256, 32) != 0) {
+        close(disk_fd);
+        ota_finish_state(ctx, "rejected_root_hash", hdr.version_str);
+        out->err = PLEXOR_OTA_ERR_BAD_HASH;
+        copy_str_safe(out->detail, sizeof(out->detail), "root_sha256_mismatch");
+        return out->err;
     }
 
     /* 7. Atomically stage TRIAL boot strictly to the inactive ping-pong PLEXOR_META copy */

@@ -15,6 +15,10 @@
 [type=dir dperms=0755] lib
 [type=dir dperms=0755] lib/dll
 
+[perms=0444] etc/ifs-version = {
+@VERSION@
+}
+
 [perms=0444] etc/slot-release = {
 VERSION=@VERSION@
 BUILD=@BUILD@

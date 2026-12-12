@@ -496,10 +496,8 @@ export function SystemDiagram(props: SystemDiagramProps) {
       };
     }
 
-    // 5b. Newly staged TRIAL slot awaiting reboot (never mislabel as rolled back; respect IFS-only root_size)
+    // 5b. Both payloads were verified before this slot was staged.
     if (isStagedPending) {
-      const tr = transfer();
-      const wroteRoot = tr.target_slot === slot ? tr.root_size > 0 : true;
       const hadPrior = slotEpoch > 0;
       return {
         version: knownVersion === 'empty' ? 'staged' : knownVersion,
@@ -509,12 +507,12 @@ export function SystemDiagram(props: SystemDiagramProps) {
         ifsPct: hadPrior ? 100 : 0,
         rootPct: hadPrior ? 100 : 0,
         ifsWritePct: 100,
-        rootWritePct: wroteRoot ? 100 : null,
+        rootWritePct: 100,
         ifsBusy: false,
         rootBusy: false,
         bootSweep: false,
         ifsSub: ifsNominal,
-        rootSub: wroteRoot ? '32 MiB' : 'Kept · 32 MiB',
+        rootSub: '32 MiB',
         cutInIfsPct: null,
         cutInRootPct: null,
         isCutLayer: false,

@@ -35,7 +35,7 @@
     waitfor /dev/hd0 8
 
     # Run POSIX ksh init script so mount/network/daemon failures abort BEFORE committing slot
-    /bin/sh /proc/boot/slot-init.sh
+    /bin/sh /proc/boot/slot-init.sh @VERSION@
 
     [+session] ksh -i &
 }

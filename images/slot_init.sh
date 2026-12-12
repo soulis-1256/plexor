@@ -18,6 +18,13 @@ echo "[QNX-SLOT-${SLOT}] Booted Slot ${SLOT}: GPT-resolved ${ROOT_ROLE} -> ${ROO
 
 waitfor "${ROOT_DEV}" 5
 mount -t qnx6 "${ROOT_DEV}" /system
+# Check compatibility using only IFS tools, before executing any /system program.
+expected_ifs="$(cat /system/etc/ifs-version)"
+if [ -z "$expected_ifs" ] || [ "$expected_ifs" != "$1" ]; then
+    echo "[QNX-SLOT-${SLOT}] IFS/ROOT release mismatch (booted $1, expected $expected_ifs)"
+    exit 1
+fi
+
 waitfor "${DATA_DEV}" 5
 mount -t qnx6 "${DATA_DEV}" /data
 

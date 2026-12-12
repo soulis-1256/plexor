@@ -109,7 +109,7 @@ qnx-verify: $(BUILD)/plexor-verify
 $(BUILD)/plexor-verify: $(VERIFY_SRCS) | $(BUILD)
 	source $(QNX_ENV) && \
 	qcc -Vgcc_ntox86_64 -std=gnu11 -Wall -Wextra -Werror -O2 \
-	    $(VERIFY_SRCS) -lsocket -o $@
+	    $(VERIFY_SRCS) -lsocket -lcrypto -o $@
 
 # 4. Slot-agnostic QNX 8.0 UEFI IFS images (v1.0.0 baseline, v2.0.0, v3.0.0, fault hang)
 ifs: $(BUILD)/OS_V1.EFI $(BUILD)/OS_V2.EFI $(BUILD)/OS_V3.EFI $(BUILD)/SLOT_B_HANG.EFI
@@ -161,7 +161,7 @@ $(BUILD)/root_v3.build: images/system.build.in | $(BUILD)
 	    images/system.build.in > $@
 
 $(BUILD)/root_v2_badcheck.build: images/system.build.in | $(BUILD)
-	sed -e 's/@VERSION@/2.0.0-badcheck/g' -e 's/@BUILD@/fault-selftest-fail/g' \
+	sed -e 's/^VERSION=@VERSION@/VERSION=2.0.0-badcheck/' -e 's/@VERSION@/2.0.0/g' -e 's/@BUILD@/fault-selftest-fail/g' \
 	    images/system.build.in > $@
 	printf '\n# Fault-injection verification hook (vetoes trial boot -> WDT rollback)\n[perms=0755] etc/plexor/checks.d/50-app-selftest=images/check_fail_selftest.sh\n' >> $@
 

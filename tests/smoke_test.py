@@ -11,7 +11,7 @@ Tests against real QEMU + OVMF UEFI + Intel i6300esb PCI hardware watchdog + Vir
   Test 6: Live tampered Ed25519 signature (403, zero disk writes) & tampered payload SHA-256 (422) rejection
   Test 7: Live full-OS A->B OTA over TCP (39 MiB IFS+ROOT v2.0.0) -> sysmgr_reboot -> commit -> downgrade reject (409)
   Test 8: Live TCP OTA of signed hanging kernel -> sysmgr_reboot -> real i6300esb WDT reset -> rollback to Slot A
-  Test 9: Real mid-flash SIGKILL power-cut survival (partial IFS_B overwrite -> clean Slot A recovery)
+  Test 9: Real mid-flash SIGKILL power-cut survival (partial ROOT_B overwrite -> clean Slot A recovery)
   Test 10: Live TCP OTA of full-boot OS with failing checks.d/ hook -> plexor-verify vetoes commit -> WDT rollback to Slot A
   Test 11: Live bidirectional A->B->A full-OS roundtrip OTA (v1.0.0 -> v2.0.0 -> v3.0.0) + monotonic epoch=2 downgrade rejection (409)
 """
@@ -38,6 +38,7 @@ if os.environ.get("PLEXOR_IN_DOCKER") != "1":
 
 OVMF_CODE = os.environ.get("OVMF_CODE", "/usr/share/OVMF/OVMF_CODE_4M.fd")
 OVMF_VARS_SRC = os.environ.get("OVMF_VARS_SRC", "/usr/share/OVMF/OVMF_VARS_4M.fd")
+ROOT_B_PART_GUID = uuid.UUID("504C5852-4D45-5441-5041-525400000006").bytes_le
 IFS_B_PART_GUID = uuid.UUID("504C5852-4D45-5441-5041-525400000004").bytes_le
 
 
@@ -499,11 +500,11 @@ def test_6_tampered_bundle_rejection() -> None:
     with open(os.path.join(BUILD, "update-v2-hang.pxb"), "rb") as f:
         valid_small_bundle = f.read()
 
-    # 6a. Flip 1 bit in the Ed25519 signature (byte 200 inside [192..255])
+    # 6a. Flip a byte in the Ed25519 signature (byte 200 inside [192..255])
     bad_sig_bundle = bytearray(valid_small_bundle)
     bad_sig_bundle[200] ^= 0xFF
 
-    # 6b. Keep Ed25519 signature intact, flip 1 bit inside IFS payload (byte 512)
+    # 6b. Keep Ed25519 signature intact, flip a byte inside IFS payload (byte 512)
     bad_payload_bundle = bytearray(valid_small_bundle)
     bad_payload_bundle[512] ^= 0xFF
 
@@ -514,6 +515,12 @@ def test_6_tampered_bundle_rejection() -> None:
             ["inet 10.0.2.15", "[plexord] Listening on 0.0.0.0:8080", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
             timeout_sec=35.0,
         )
+
+        # Missing ROOT must be rejected at the header gate, even before signature checks.
+        partial = bytearray(valid_small_bundle[:256])
+        struct.pack_into("<I", partial, 56, 0)
+        code, result = http_request(port, "/update", method="POST", data=bytes(partial))
+        assert code == 400 and result["error"] == "invalid_bundle_header", (code, result)
 
         # 6a: Tampered signature MUST be rejected with 403 BEFORE writing disk
         code, body = http_request(port, "/update", method="POST", data=bytes(bad_sig_bundle))
@@ -656,7 +663,9 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
     disk = os.path.join(BUILD, "test9-powercut.img")
     shutil.copyfile(os.path.join(BUILD, "plexor-disk-ota.img"), disk)
     ifs_b_off, ifs_b_len = find_gpt_part_range(disk, IFS_B_PART_GUID)
-    ifs_b_hash_before = sha256_disk_slice(disk, ifs_b_off, ifs_b_len)
+    root_off, root_len = find_gpt_part_range(disk, ROOT_B_PART_GUID)
+    with open(os.path.join(BUILD, "root_v1.img"), "rb") as f:
+        baseline_root = f.read()
 
     with open(os.path.join(BUILD, "update-v2.0.0.pxb"), "rb") as f:
         v2_bundle = f.read()
@@ -672,7 +681,7 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
             timeout_sec=35.0,
         )
 
-        # Open raw TCP socket, send HTTP headers + 256B signed header + first 3 MiB, then hold socket open
+        # Stop streaming after the complete boot image and part of the root filesystem.
         stream_sock = socket.create_connection(("127.0.0.1", port1), timeout=10.0)
         hdr = (
             f"POST /update HTTP/1.1\r\n"
@@ -681,26 +690,27 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
             f"Content-Type: application/octet-stream\r\n"
             f"Connection: close\r\n\r\n"
         ).encode("ascii")
-        # Send HTTP headers + 256B signed header + full IFS_B (fsync'd) + 1 MiB into ROOT_B,
-        # then hold socket open so plexord is deterministically mid-flash on ROOT_B.
-        partial_bytes = 256 + (6 * 1024 * 1024)
+        ifs_size = struct.unpack_from("<I", v2_bundle, 52)[0]
+        partial_bytes = 256 + ifs_size + 1024 * 1024
         stream_sock.sendall(hdr)
         stream_sock.sendall(v2_bundle[:partial_bytes])
 
-        # Concurrently poll GET /status until plexord confirms >5.5 MiB written (IFS_B fsync'd, ROOT_B in progress)
+        # Only the target can confirm which bytes were written.
         observed_written = 0
         poll_deadline = time.monotonic() + 20.0
         while time.monotonic() < poll_deadline:
             code, st = http_request(port1, "/status", timeout=5.0)
-            if code == 200 and st["ota"]["in_progress"] and st["ota"]["bytes_written"] >= (5500 * 1024):
+            if (code == 200 and st["ota"]["in_progress"] and
+                    st["ota"]["last_result"] == "flashing_root" and
+                    st["ota"]["bytes_written"] >= ifs_size + 512 * 1024):
                 observed_written = st["ota"]["bytes_written"]
                 break
             time.sleep(0.1)
 
-        assert observed_written >= (5500 * 1024), f"Did not observe mid-flash write progress (got {observed_written})"
+        assert ifs_size < observed_written < len(v2_bundle) - 256, f"Did not observe mid-flash write progress (got {observed_written})"
         print(f"  Confirmed live mid-flash write ({observed_written} / {len(v2_bundle) - 256} bytes, phase={st['ota']['last_result']}) -> executing hard SIGKILL!")
 
-        # Instantaneous power plug pull (SIGKILL) right in the middle of flashing IFS_B!
+        # Cut VM power while ROOT_B is incomplete.
         stop_qemu(proc1, vars1, hard_kill=True)
         with open(os.path.join(BUILD, "test9-cut.log"), "w") as f:
             f.write(log1)
@@ -709,14 +719,18 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
             stream_sock.close()
         stop_qemu(proc1, vars1, hard_kill=True)
 
-    # Verify disk state immediately after power cut:
-    #   - IFS_B WAS partially overwritten (proving real mid-flash interruption)
-    #   - PLEXOR_META STILL points cleanly to CONFIRMED Slot A seq=1
-    ifs_b_hash_after = sha256_disk_slice(disk, ifs_b_off, ifs_b_len)
-    assert ifs_b_hash_after != ifs_b_hash_before, "Expected partial write to IFS_B before SIGKILL!"
+    # Verify the full IFS and that the unsent part of ROOT_B is still the baseline.
+    assert 0 < ifs_size <= ifs_b_len
+    assert sha256_disk_slice(disk, ifs_b_off, ifs_size) == v2_bundle[60:92].hex()
+    with open(disk, "rb") as f:
+        f.seek(root_off)
+        interrupted = f.read(root_len)
+    sent_root = partial_bytes - 256 - ifs_size
+    assert interrupted[sent_root:] == baseline_root[sent_root:]
+    assert hashlib.sha256(interrupted).digest() != v2_bundle[92:124]
     dump = subprocess.check_output([META_TOOL, "dump", disk], text=True)
     assert "active=A" in dump and "state=CONFIRMED" in dump and "seq=1" in dump, dump
-    print("  Verified disk post-SIGKILL: IFS_B partially overwritten, PLEXOR_META intact (active=A, CONFIRMED, seq=1)")
+    print("  Verified disk post-SIGKILL: IFS_B complete, ROOT_B incomplete, PLEXOR_META intact (active=A, CONFIRMED, seq=1)")
 
     # Phase 2: Cold-boot fresh QEMU from that exact power-cut disk image -> Slot A recovers cleanly!
     port2 = alloc_free_port()
@@ -884,8 +898,7 @@ def test_12_pending_trial_is_immutable() -> None:
     print("\n=== TEST 12: A second install cannot overwrite a staged trial ===")
     disk = os.path.join(BUILD, "test12-pending.img")
     shutil.copyfile(os.path.join(BUILD, "plexor-disk-ota.img"), disk)
-    root_b_guid = uuid.UUID("504C5852-4D45-5441-5041-525400000006").bytes_le
-    ranges = [find_gpt_part_range(disk, guid) for guid in (IFS_B_PART_GUID, root_b_guid)]
+    ranges = [find_gpt_part_range(disk, guid) for guid in (IFS_B_PART_GUID, ROOT_B_PART_GUID)]
     port = alloc_free_port()
     proc, vars_copy = spawn_qemu(disk, hostfwd_port=port)
     try:
@@ -946,6 +959,28 @@ def test_14_missing_watchdog() -> None:
         stop_qemu(proc, vars_copy)
 
 
+def test_15_release_mismatch() -> None:
+    print("\n=== TEST 15: Refuse mismatched IFS and ROOT before starting candidate services ===")
+    disk = os.path.join(BUILD, "test15-mixed.img")
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-good.img"), disk)
+    # Pair the v2 IFS with a complete v3 ROOT. Each image is healthy on its own.
+    root_off, root_len = find_gpt_part_range(disk, ROOT_B_PART_GUID)
+    with open(disk, "r+b") as f, open(os.path.join(BUILD, "root_v3.img"), "rb") as root:
+        assert os.fstat(root.fileno()).st_size == root_len
+        f.seek(root_off)
+        shutil.copyfileobj(root, f)
+    subprocess.run([META_TOOL, "trial", disk, "B", "1", "6"], check=True)
+    log = run_qemu_until(disk, [
+        "Chainloading raw GPT partition IFS_B",
+        "IFS/ROOT release mismatch (booted 2.0.0, expected 3.0.0)",
+        "PREVIOUS BOOT TRIGGERED WDT RESET!",
+        "AUTOMATIC ROLLBACK TO SLOT A",
+        "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+    ], 45)
+    assert "COMMITTED Slot B" not in log and "8080 (slot=B" not in log
+    print("  PASS: Rejected mixed images and recovered A")
+
+
 def main() -> int:
     try:
         test_1_healthy_slot_a()
@@ -962,7 +997,8 @@ def main() -> int:
         test_12_pending_trial_is_immutable()
         test_13_torn_metadata()
         test_14_missing_watchdog()
-        print("\nALL 14 LIVE QEMU VERIFICATION TESTS PASSED!")
+        test_15_release_mismatch()
+        print("\nALL 15 LIVE QEMU VERIFICATION TESTS PASSED!")
         return 0
     except Exception as exc:
         print(f"\nTEST FAILED: {exc}", file=sys.stderr)

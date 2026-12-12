@@ -5,7 +5,7 @@
  *   plexor-bundle keygen <priv.pem> <pub.pem>
  *   plexor-bundle sign --priv <priv.pem> --version <ver> --epoch <N>
  *                      [--tries <T>] [--wdt <sec>] --ifs <ifs.efi>
- *                      [--root <root.img>] --out <bundle.pxb>
+ *                      --root <root.img> --out <bundle.pxb>
  *   plexor-bundle verify --pub <pub.pem> <bundle.pxb>
  *   plexor-bundle inspect <bundle.pxb>
  */
@@ -204,10 +204,10 @@ static int cmd_sign(int argc, char **argv)
         }
     }
 
-    if (!priv_path || !version || !ifs_path || !out_path || epoch == 0) {
+    if (!priv_path || !version || !ifs_path || !root_path || !out_path || epoch == 0) {
         fprintf(stderr,
                 "Usage: %s sign --priv <priv.pem> --version <ver> --epoch <N> "
-                "[--tries <T>] [--wdt <sec>] --ifs <ifs.efi> [--root <root.img>] --out <bundle.pxb>\n",
+                "[--tries <T>] [--wdt <sec>] --ifs <ifs.efi> --root <root.img> --out <bundle.pxb>\n",
                 argv[0]);
         return 1;
     }
@@ -232,14 +232,12 @@ static int cmd_sign(int argc, char **argv)
     }
     hdr.ifs_size = ifs_sz;
 
-    if (root_path) {
-        uint32_t root_sz = 0;
-        if (plexor_bundle_sha256_file(root_path, hdr.root_sha256, &root_sz) != 0) {
-            fprintf(stderr, "Failed to hash ROOT %s: %s\n", root_path, strerror(errno));
-            return 1;
-        }
-        hdr.root_size = root_sz;
+    uint32_t root_sz = 0;
+    if (plexor_bundle_sha256_file(root_path, hdr.root_sha256, &root_sz) != 0) {
+        fprintf(stderr, "Failed to hash ROOT %s: %s\n", root_path, strerror(errno));
+        return 1;
     }
+    hdr.root_size = root_sz;
 
     if (!plexor_bundle_hdr_validate_basic(&hdr)) {
         fprintf(stderr, "Invalid bundle header parameters (check sizes, epoch, wdt)\n");
@@ -261,7 +259,7 @@ static int cmd_sign(int argc, char **argv)
     if (rc == 0) {
         rc = copy_file_to_fd(ifs_path, ofd, hdr.ifs_size);
     }
-    if (rc == 0 && root_path && hdr.root_size > 0) {
+    if (rc == 0) {
         rc = copy_file_to_fd(root_path, ofd, hdr.root_size);
     }
     if (rc == 0) {
@@ -348,14 +346,12 @@ static int cmd_verify(int argc, char **argv)
         return 1;
     }
 
-    if (hdr.root_size > 0) {
-        uint8_t root_digest[32];
-        if (hash_stream_bytes(fd, hdr.root_size, root_digest) != 0 ||
-            CRYPTO_memcmp(root_digest, hdr.root_sha256, 32) != 0) {
-            fprintf(stderr, "FAIL: ROOT payload SHA-256 mismatch\n");
-            close(fd);
-            return 1;
-        }
+    uint8_t root_digest[32];
+    if (hash_stream_bytes(fd, hdr.root_size, root_digest) != 0 ||
+        CRYPTO_memcmp(root_digest, hdr.root_sha256, 32) != 0) {
+        fprintf(stderr, "FAIL: ROOT payload SHA-256 mismatch\n");
+        close(fd);
+        return 1;
     }
 
     close(fd);
