@@ -50,7 +50,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
   const vmOnline = () => phase().kind === 'online';
   const vmPowerCut = () => phase().kind === 'power_cut';
   const canLaunchOta = () =>
-    vmOnline() && !props.busy && props.activeRun === null;
+    vmOnline() && props.state.target?.meta.state === 'CONFIRMED' && !props.busy && props.activeRun === null;
 
   const safeUpdate = () => getNextSafeUpdateBundle(props.state);
   const minEpoch = () => getMinEpoch(props.state);
@@ -110,7 +110,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
           icon: 'spin',
           text:
             run.scenarioId === '03_hang'
-              ? 'Kernel frozen — awaiting i6300esb hardware watchdog reset…'
+              ? 'Boot stalled — awaiting i6300esb hardware watchdog reset…'
               : 'Self-test failed — commit vetoed; awaiting watchdog reset…',
         };
       }
@@ -297,7 +297,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                 <span>
                   {isRunningSelected()
                     ? liveButtonLabel()
-                    : `Deploy Hanging Kernel → Slot ${standbySlot()}`}
+                    : `Deploy Stalled Boot → Slot ${standbySlot()}`}
                 </span>
               </button>
             </span>

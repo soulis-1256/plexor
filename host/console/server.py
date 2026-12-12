@@ -75,8 +75,8 @@ BUNDLE_SPECS = [
     {
         "id": "v2-hang",
         "filename": "update-v2-hang.pxb",
-        "label": "Signed Hanging Kernel",
-        "description": "Validly signed QNX IFS that freezes in early boot so i6300esb forces hardware reset & rollback.",
+        "label": "Signed Boot Stall",
+        "description": "Validly signed QNX IFS that stalls in early boot so i6300esb forces hardware reset & rollback.",
         "category": "fault",
     },
     {
@@ -502,7 +502,7 @@ class MissionControlController:
             self._record_event(
                 "error",
                 event_title or "Power cut (SIGKILL)",
-                event_detail or f"VM killed abruptly · running Slot {running_slot} untouched",
+                event_detail or f"VM killed abruptly · last running Slot {running_slot}",
             )
 
         self._refresh_disk_meta()
@@ -516,7 +516,7 @@ class MissionControlController:
         return {
             "ok": True,
             "message": (
-                f"Instant SIGKILL executed ({reason}). Raw GPT PLEXOR_META intact: "
+                f"Instant SIGKILL executed ({reason}). Boot metadata: "
                 f"active=Slot {active_slot}, state={state_name}, seq={seq}. Click Boot VM to recover."
             ),
         }
@@ -771,21 +771,25 @@ class MissionControlController:
                             self.broadcast_state()
                         if observed >= target_confirm:
                             break
-                except Exception:
-                    break
+                except (OSError, http.client.HTTPException, ValueError):
+                    pass
                 time.sleep(0.08)
 
-            cut_mib = (observed or cut_bytes) / (1024 * 1024)
+            if observed < target_confirm:
+                raise RuntimeError("Write progress unconfirmed. VM left running.")
+            cut_mib = observed / (1024 * 1024)
             run_slot = "A" if target_slot == "B" else "B"
             cut_res = self.power_cut(
                 reason=f"Mid-flash SIGKILL while {phase} ({cut_mib:.2f} MiB written to Slot {target_slot})",
                 event_title=f"Power cut at {cut_mib:.1f} MiB",
                 event_detail=f"Power lost mid-write · running Slot {run_slot} untouched",
             )
+            if not cut_res["ok"]:
+                raise RuntimeError(cut_res["error"])
             with self._lock:
                 self._disk_stain = {
                     "slot": target_slot,
-                    "bytes_written": observed or cut_bytes,
+                    "bytes_written": observed,
                     "total_bytes": int(self._transfer["total_bytes"]) or len(data),
                     "ifs_size": self._transfer["ifs_size"],
                     "root_size": self._transfer["root_size"],
@@ -982,6 +986,10 @@ class MissionControlController:
                 )
                 changed = True
 
+            if "[PLEXOR-UEFI] RECOVERY REQUIRED:" in text:
+                self._record_event("error", "Recovery required", text.split("REQUIRED:", 1)[1].strip())
+                return True
+
             if (
                 "PLEXOR_META partition found" in text
                 and self._last_boot_reason == "power_cut_recovery"
@@ -989,9 +997,9 @@ class MissionControlController:
             ):
                 self._meta_recovery_logged = True
                 self._record_event(
-                    "ok",
-                    "Boot records intact",
-                    "Active slot verified across power cut",
+                    "info",
+                    "Reading boot records",
+                    "UEFI is selecting a slot after the power cut",
                 )
                 changed = True
 
@@ -1052,8 +1060,8 @@ class MissionControlController:
                     self._hang_event_logged = True
                     self._record_event(
                         "error",
-                        "Kernel hangs",
-                        "Frozen in early boot · no recovery possible, awaiting hardware watchdog reset",
+                        "Boot stalls",
+                        "Startup paused · awaiting hardware watchdog reset",
                     )
                 changed = True
             elif "[plexord] Listening on" in text:
@@ -1207,9 +1215,10 @@ class MissionControlController:
                         with self._lock:
                             if self._proc is proc and self._reboot_epoch == req_epoch:
                                 meta_state = str(st.get("meta", {}).get("state", "UNKNOWN"))
-                                # During TRIAL boot, keep vm_state="booting" until plexor-verify commits
-                                # so the UI never flashes "Online" mid-verification or before a self-test fails.
-                                if self._vm_state == "booting" and meta_state == "TRIAL":
+                                # The HTTP listener starts before health checks, even on a cold boot.
+                                if self._vm_state == "booting" and (
+                                    meta_state != "CONFIRMED" or self._boot_pipeline["stage"] != "committed"
+                                ):
                                     self._disk_meta = st.get("meta", self._disk_meta)
                                 else:
                                     self._target_status = st
@@ -1234,7 +1243,6 @@ class MissionControlController:
                                         self._trial_committed = False
                                         self._last_boot_reason = "online"
                                         run_slot = str(st.get("running_slot", "A"))
-                                        other_slot = "B" if run_slot == "A" else "A"
                                         run_ver = format_short_ver(str(st.get("version", "?")))
                                         if was_committed:
                                             self._record_event(
@@ -1246,13 +1254,13 @@ class MissionControlController:
                                             self._record_event(
                                                 "ok",
                                                 f"Slot {run_slot} running again",
-                                                f"{run_ver} restored automatically · /data untouched",
+                                                f"{run_ver} restored automatically · health checks passed",
                                             )
                                         elif was_cut_recovery:
                                             self._record_event(
                                                 "ok",
-                                                "Recovered. Running slot intact",
-                                                f"Slot {run_slot} running {run_ver} · incomplete Slot {other_slot} skipped",
+                                                "Cold boot complete",
+                                                f"Slot {run_slot} running {run_ver} · health checks passed",
                                             )
                                         else:
                                             self._record_event(

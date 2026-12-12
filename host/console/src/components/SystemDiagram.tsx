@@ -357,12 +357,12 @@ export function SystemDiagram(props: SystemDiagramProps) {
       };
     }
 
-    // 2. Trial boot fault (frozen kernel or failed self-test)
+    // 2. Trial boot fault (boot stall or failed self-test)
     if (isFault) {
       const failedCheck = bp().checks.some((c) => c.status === 'fail');
       return {
         version: knownVersion === 'empty' ? 'trial' : knownVersion,
-        status: failedCheck ? 'self-test failed' : 'kernel frozen',
+        status: failedCheck ? 'self-test failed' : 'boot stalled',
         tone: 'bad',
         pulse: 'bad',
         ifsPct: 100,

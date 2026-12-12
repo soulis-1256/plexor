@@ -39,9 +39,9 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     id: '03_hang',
     num: '03',
     tabLabel: 'Hang',
-    title: 'Frozen Kernel Rollback',
+    title: 'Early Boot Rollback',
     whatItTests:
-      'Deploys a validly signed kernel that freezes during early boot. Because UEFI armed the hardware watchdog before starting QNX, the timer resets the machine automatically.',
+      'Deploys a signed QNX image that deliberately stalls during startup. Because UEFI armed the hardware watchdog before starting QNX, the timer resets the machine automatically.',
     whatToWatch:
       'Watch the hardware watchdog count down to zero, reset the VM, and snap "Boots from here" back to the working slot.',
     nextId: '04_selftest',
@@ -63,7 +63,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     tabLabel: 'Power Cut',
     title: 'Mid-Update Power Cut',
     whatItTests:
-      'Starts streaming a new OS into the Standby slot and cuts VM power abruptly 6 MiB in. Cold-booting proves the active OS and dual-copy boot metadata survived intact.',
+      'Starts streaming a new OS into the Standby slot and cuts VM power abruptly 6 MiB in. Cold boot checks that the original slot, version and boot record stayed the same.',
     whatToWatch:
       'The red cut line stays isolated inside the spare slot; Cold Boot brings QNX straight back on the intact running slot.',
     nextId: null,
@@ -75,6 +75,8 @@ export interface ActiveRunState {
   stage: 'flashing' | 'booting' | 'power_cut' | 'recovering';
   baselineSlot: SlotName;
   baselineRollbacks: number;
+  baselineVersion?: string;
+  baselineSeq?: number;
   targetSlot: SlotName;
   label: string;
 }

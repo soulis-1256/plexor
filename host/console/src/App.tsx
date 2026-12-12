@@ -180,7 +180,7 @@ export function App() {
       if (online && tgt && tgt.meta.rollback_count > run.baselineRollbacks) {
         const msg =
           run.scenarioId === '03_hang'
-            ? `Hardware watchdog reset the frozen kernel and restored Slot ${tgt.running_slot} (v${tgt.version}) automatically.`
+            ? `Hardware watchdog reset the stalled OS and restored Slot ${tgt.running_slot} (v${tgt.version}) automatically.`
             : `Failed app self-test vetoed commit; watchdog restored Slot ${tgt.running_slot} (v${tgt.version}) automatically.`;
         markComplete(run.scenarioId, msg);
         setActiveRun(null);
@@ -192,10 +192,15 @@ export function App() {
       if (run.stage === 'flashing' && vmState === 'power_cut') {
         setActiveRun({ ...run, stage: 'power_cut' });
       } else if (run.stage === 'recovering' && online && tgt) {
-        markComplete(
-          '05_powercut',
-          `Cold boot recovered straight into untouched Slot ${tgt.running_slot} (v${tgt.version}) — zero data loss.`,
-        );
+        if (
+          tgt.running_slot === run.baselineSlot && tgt.meta.active_slot === run.baselineSlot &&
+          tgt.version === run.baselineVersion && tgt.meta.seq === run.baselineSeq &&
+          tgt.meta.state === 'CONFIRMED'
+        ) {
+          markComplete('05_powercut', `Recovered Slot ${tgt.running_slot} (v${tgt.version}) with the original boot record.`);
+        } else {
+          setOutcome('05_powercut', { kind: 'danger', text: 'Recovered OS or boot record differs from the pre-cut state.' });
+        }
         setActiveRun(null);
       }
     }
@@ -265,6 +270,16 @@ export function App() {
     }
   };
 
+  const recordSecurityCheck = (check: 'forged' | 'downgrade', message: string) => {
+    const verified = { ...securityChecks(), [check]: true };
+    setSecurityChecks(verified);
+    if (verified.forged && verified.downgrade) {
+      markComplete('02_security', 'Forged signature and older release both rejected before writing.');
+    } else {
+      setOutcome('02_security', { kind: 'ok', text: message });
+    }
+  };
+
   const handleRunForgedSig = async () => {
     setBusy(true);
     try {
@@ -274,15 +289,14 @@ export function App() {
         tamper: 'signature',
       });
       if (!res.ok && res.http_status === 403) {
-        setSecurityChecks((p) => ({ ...p, forged: true }));
         addRejectionStamp({
           id: Date.now(),
           code: 403,
           title: 'Tampered update',
           detail: 'Signature mismatch',
         });
-        markComplete(
-          '02_security',
+        recordSecurityCheck(
+          'forged',
           'Blocked before disk write — forged Ed25519 signature rejected (HTTP 403).',
         );
       } else {
@@ -301,15 +315,14 @@ export function App() {
     try {
       const res = await pushBundle({ bundle_id: 'v1-downgrade', reboot: false });
       if (!res.ok && res.http_status === 409 && String(res.response?.error).startsWith('downgrade_rejected(')) {
-        setSecurityChecks((p) => ({ ...p, downgrade: true }));
         addRejectionStamp({
           id: Date.now(),
           code: 409,
           title: 'Downgrade',
           detail: `Below Epoch ${getMinEpoch(state)} floor`,
         });
-        markComplete(
-          '02_security',
+        recordSecurityCheck(
+          'downgrade',
           'Downgrade blocked — v1.0.0 is below the active security version floor (HTTP 409).',
         );
       } else {
@@ -362,6 +375,8 @@ export function App() {
     setBusy(true);
     setActiveRun({
       scenarioId: '05_powercut',
+      baselineVersion: state.target?.version,
+      baselineSeq: state.target?.meta.seq,
       stage: 'flashing',
       baselineSlot,
       baselineRollbacks,
@@ -427,7 +442,7 @@ export function App() {
           onRunSafeUpdate={() => void handleRunSafeUpdate()}
           onRunForgedSig={() => void handleRunForgedSig()}
           onRunDowngrade={() => void handleRunDowngrade()}
-          onRunHang={() => void handleRunFaultRollback('03_hang', 'v2-hang', 'hanging kernel')}
+          onRunHang={() => void handleRunFaultRollback('03_hang', 'v2-hang', 'boot stall')}
           onRunBadCheck={() => void handleRunFaultRollback('04_selftest', 'v2-badcheck', 'broken self-test build')}
           onRunPowerCut={() => void handleRunPowerCut()}
           onColdBoot={() => void handleBoot()}
