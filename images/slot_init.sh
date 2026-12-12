@@ -17,7 +17,8 @@ DATA_DEV="$(plexor-wdt part DATA)"
 echo "[QNX-SLOT-${SLOT}] Booted Slot ${SLOT}: GPT-resolved ${ROOT_ROLE} -> ${ROOT_DEV}, DATA -> ${DATA_DEV}"
 
 waitfor "${ROOT_DEV}" 5
-mount -t qnx6 "${ROOT_DEV}" /system
+# Keep the signed filesystem byte-for-byte intact. Writable state lives on DATA.
+mount -r -t qnx6 "${ROOT_DEV}" /system
 # Check compatibility using only IFS tools, before executing any /system program.
 expected_ifs="$(cat /system/etc/ifs-version)"
 if [ -z "$expected_ifs" ] || [ "$expected_ifs" != "$1" ]; then

@@ -2,18 +2,23 @@
 """
 Plexor End-to-End Live QEMU Verification Suite
 
-Tests against real QEMU + OVMF UEFI + Intel i6300esb PCI hardware watchdog + VirtIO NIC:
+Tests against real QEMU + OVMF UEFI + emulated Intel i6300esb PCI watchdog + VirtIO NIC:
   Test 1: Healthy Slot A cold boot (raw IFS_A, GPT ROOT_A, io-sock/DHCP, TCP /status)
   Test 2: Hanging Slot B (raw IFS_B) -> real i6300esb WDT reset -> auto-rollback to Slot A
   Test 3: Healthy Slot A -> raw IFS_B trial -> QNX commit & WDT disarm + TCP /status (v2.0.0)
   Test 4: Corrupt raw IFS_B -> UEFI PE32+ validation fails closed -> WDT reset -> rollback to Slot A
   Test 5: Live bidirectional Host<->Guest TCP/HTTP contract, native QNX /dev/ota/status & gateway ping
   Test 6: Live tampered Ed25519 signature (403, zero disk writes) & tampered payload SHA-256 (422) rejection
-  Test 7: Live full-OS A->B OTA over TCP (39 MiB IFS+ROOT v2.0.0) -> sysmgr_reboot -> commit -> downgrade reject (409)
-  Test 8: Live TCP OTA of signed hanging kernel -> sysmgr_reboot -> real i6300esb WDT reset -> rollback to Slot A
+  Test 7: Live full-OS A->B OTA over TCP (IFS+ROOT v2.0.0) -> sysmgr_reboot -> commit -> downgrade reject (409)
+  Test 8: Live TCP OTA of signed stalled boot image -> sysmgr_reboot -> real i6300esb WDT reset -> rollback to Slot A
   Test 9: Real mid-flash SIGKILL power-cut survival (partial ROOT_B overwrite -> clean Slot A recovery)
   Test 10: Live TCP OTA of full-boot OS with failing checks.d/ hook -> plexor-verify vetoes commit -> WDT rollback to Slot A
   Test 11: Live bidirectional A->B->A full-OS roundtrip OTA (v1.0.0 -> v2.0.0 -> v3.0.0) + monotonic epoch=2 downgrade rejection (409)
+  Test 12: Reject a second install while a trial is pending and preserve the staged images
+  Test 13: Recover a torn boot record and stop when both records are invalid
+  Test 14: Fall back without attempting a trial if the watchdog is missing
+  Test 15: Reject mismatched boot and system versions before starting candidate services
+  Test 16: Roll back a trial with a malformed public key even if the PEM labels are intact
 """
 
 import hashlib
@@ -38,6 +43,8 @@ if os.environ.get("PLEXOR_IN_DOCKER") != "1":
 
 OVMF_CODE = os.environ.get("OVMF_CODE", "/usr/share/OVMF/OVMF_CODE_4M.fd")
 OVMF_VARS_SRC = os.environ.get("OVMF_VARS_SRC", "/usr/share/OVMF/OVMF_VARS_4M.fd")
+IFS_A_PART_GUID = uuid.UUID("504C5852-4D45-5441-5041-525400000003").bytes_le
+ROOT_A_PART_GUID = uuid.UUID("504C5852-4D45-5441-5041-525400000005").bytes_le
 ROOT_B_PART_GUID = uuid.UUID("504C5852-4D45-5441-5041-525400000006").bytes_le
 IFS_B_PART_GUID = uuid.UUID("504C5852-4D45-5441-5041-525400000004").bytes_le
 
@@ -569,7 +576,7 @@ def test_7_live_ota_a_to_b_and_downgrade_rejection() -> None:
         c0, s0 = http_request(port, "/status")
         assert c0 == 200 and s0["running_slot"] == "A" and s0["version"] == "1.0.0" and s0["meta"]["min_epoch"] == 1, s0
 
-        # Stream full 38.9 MiB signed v2.0.0 bundle (IFS + ROOT) over TCP and trigger reboot
+        # Stream full signed v2.0.0 bundle (IFS + ROOT) over TCP and trigger reboot
         c_up, up_body = http_request(port, "/update?reboot=1", method="POST", data=v2_bundle, timeout=60.0)
         assert c_up == 200 and up_body.get("ok") is True, (c_up, up_body)
         assert up_body["staged_slot"] == "B" and up_body["version"] == "2.0.0" and up_body["epoch"] == 2, up_body
@@ -612,8 +619,8 @@ def test_7_live_ota_a_to_b_and_downgrade_rejection() -> None:
         stop_qemu(proc, vars_copy)
 
 
-def test_8_live_ota_hanging_kernel_wdt_rollback() -> None:
-    print("\n=== TEST 8: Live TCP OTA of Signed Hanging Kernel -> WDT Reset -> Auto-Rollback to Slot A ===")
+def test_8_live_ota_boot_stall_wdt_rollback() -> None:
+    print("\n=== TEST 8: Live TCP OTA of Signed Stalled Boot Image -> WDT Reset -> Auto-Rollback to Slot A ===")
     disk = os.path.join(BUILD, "test8-ota-hang.img")
     shutil.copyfile(os.path.join(BUILD, "plexor-disk-ota.img"), disk)
     port = alloc_free_port()
@@ -664,11 +671,19 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
     shutil.copyfile(os.path.join(BUILD, "plexor-disk-ota.img"), disk)
     ifs_b_off, ifs_b_len = find_gpt_part_range(disk, IFS_B_PART_GUID)
     root_off, root_len = find_gpt_part_range(disk, ROOT_B_PART_GUID)
+    active_ranges = [find_gpt_part_range(disk, guid) for guid in (IFS_A_PART_GUID, ROOT_A_PART_GUID)]
+    active_before = [sha256_disk_slice(disk, *part) for part in active_ranges]
     with open(os.path.join(BUILD, "root_v1.img"), "rb") as f:
         baseline_root = f.read()
 
     with open(os.path.join(BUILD, "update-v2.0.0.pxb"), "rb") as f:
         v2_bundle = f.read()
+
+    def read_data_marker(proc: subprocess.Popen) -> str:
+        assert proc.stdin is not None
+        proc.stdin.write(b"cat /data/plexor/marker.txt\n")
+        proc.stdin.flush()
+        return wait_markers(proc, ["persistent-data-ok"], 5)
 
     # Phase 1: Boot Slot A, start streaming update-v2.0.0.pxb, pause mid-stream, and SIGKILL QEMU!
     port1 = alloc_free_port()
@@ -680,6 +695,8 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
             ["[plexord] Listening on 0.0.0.0:8080", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
             timeout_sec=35.0,
         )
+
+        log1 += read_data_marker(proc1)
 
         # Stop streaming after the complete boot image and part of the root filesystem.
         stream_sock = socket.create_connection(("127.0.0.1", port1), timeout=10.0)
@@ -719,6 +736,8 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
             stream_sock.close()
         stop_qemu(proc1, vars1, hard_kill=True)
 
+    # Compare both complete active partitions against the disk before it first booted.
+    assert [sha256_disk_slice(disk, *part) for part in active_ranges] == active_before, "Slot A changed"
     # Verify the full IFS and that the unsent part of ROOT_B is still the baseline.
     assert 0 < ifs_size <= ifs_b_len
     assert sha256_disk_slice(disk, ifs_b_off, ifs_size) == v2_bundle[60:92].hex()
@@ -735,12 +754,12 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
     # Phase 2: Cold-boot fresh QEMU from that exact power-cut disk image -> Slot A recovers cleanly!
     port2 = alloc_free_port()
 
-    def check_recovery(_proc, p: int) -> str:
+    def check_recovery(proc: subprocess.Popen, p: int) -> str:
         code, st = http_request(p, "/status")
         assert code == 200 and st["running_slot"] == "A" and st["version"] == "1.0.0", st
         assert st["meta"]["active_slot"] == "A" and st["meta"]["state"] == "CONFIRMED", st
         print(f"  Post-power-cut cold boot OK: Slot A v{st['version']} CONFIRMED, /status healthy!")
-        return ""
+        return read_data_marker(proc)
 
     log2 = run_qemu_until(
         disk,
@@ -755,7 +774,7 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
     )
     with open(os.path.join(BUILD, "test9-recover.log"), "w") as f:
         f.write(log2)
-    print("  PASS: Mid-flash SIGKILL power-cut survived with zero corruption to active Slot A!")
+    print("  PASS: Mid-flash SIGKILL left IFS_A and ROOT_A byte-identical. Slot A rebooted and read the original DATA marker.")
 
 
 def test_10_live_ota_healthcheck_fail_wdt_rollback() -> None:
@@ -981,6 +1000,32 @@ def test_15_release_mismatch() -> None:
     print("  PASS: Rejected mixed images and recovered A")
 
 
+def test_16_invalid_update_key() -> None:
+    print("\n=== TEST 16: Refuse to commit a candidate with an unusable update key ===")
+    disk = os.path.join(BUILD, "test16-invalid-key.img")
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-good.img"), disk)
+    root_off, root_len = find_gpt_part_range(disk, ROOT_B_PART_GUID)
+    with open(os.path.join(BUILD, "dev-keys", "pub.pem"), "rb") as f:
+        pub = f.read()
+    # Corrupt only the encoded key. A check for the PEM label alone would still pass.
+    with open(disk, "r+b") as f:
+        f.seek(root_off)
+        root = f.read(root_len)
+        assert root.count(pub) == 1
+        f.seek(root_off + root.index(pub) + pub.index(b"\n") + 1)
+        f.write(b"!")
+    subprocess.run([META_TOOL, "trial", disk, "B", "1", "8"], check=True)
+    log = run_qemu_until(disk, [
+        "Chainloading raw GPT partition IFS_B",
+        "CHECK system_mount: FAIL (missing/invalid /system/etc/plexor_pub.pem)",
+        "PREVIOUS BOOT TRIGGERED WDT RESET!",
+        "AUTOMATIC ROLLBACK TO SLOT A",
+        "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+    ], 45)
+    assert "COMMITTED Slot B" not in log
+    print("  PASS: Rejected malformed update key and recovered A")
+
+
 def main() -> int:
     try:
         test_1_healthy_slot_a()
@@ -990,7 +1035,7 @@ def main() -> int:
         test_5_host_guest_networking_and_dev_ota()
         test_6_tampered_bundle_rejection()
         test_7_live_ota_a_to_b_and_downgrade_rejection()
-        test_8_live_ota_hanging_kernel_wdt_rollback()
+        test_8_live_ota_boot_stall_wdt_rollback()
         test_9_mid_flash_sigkill_power_cut_recovery()
         test_10_live_ota_healthcheck_fail_wdt_rollback()
         test_11_live_ota_a_to_b_to_a_roundtrip()
@@ -998,7 +1043,8 @@ def main() -> int:
         test_13_torn_metadata()
         test_14_missing_watchdog()
         test_15_release_mismatch()
-        print("\nALL 15 LIVE QEMU VERIFICATION TESTS PASSED!")
+        test_16_invalid_update_key()
+        print("\nALL 16 LIVE QEMU VERIFICATION TESTS PASSED!")
         return 0
     except Exception as exc:
         print(f"\nTEST FAILED: {exc}", file=sys.stderr)
