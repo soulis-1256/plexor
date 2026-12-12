@@ -880,6 +880,32 @@ def test_11_live_ota_a_to_b_to_a_roundtrip() -> None:
         stop_qemu(proc, vars_copy)
 
 
+def test_12_pending_trial_is_immutable() -> None:
+    print("\n=== TEST 12: A second install cannot overwrite a staged trial ===")
+    disk = os.path.join(BUILD, "test12-pending.img")
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-ota.img"), disk)
+    root_b_guid = uuid.UUID("504C5852-4D45-5441-5041-525400000006").bytes_le
+    ranges = [find_gpt_part_range(disk, guid) for guid in (IFS_B_PART_GUID, root_b_guid)]
+    port = alloc_free_port()
+    proc, vars_copy = spawn_qemu(disk, hostfwd_port=port)
+    try:
+        wait_markers(proc, ["[QNX-SLOT-A] HEALTHY BOOT COMPLETE"], timeout_sec=35.0)
+        with open(os.path.join(BUILD, "update-v2.0.0.pxb"), "rb") as f:
+            code, staged = http_request(port, "/update", method="POST", data=f.read())
+        assert code == 200 and staged["staged_slot"] == "B", staged
+        before = [sha256_disk_slice(disk, *r) for r in ranges]
+        with open(os.path.join(BUILD, "update-v3.0.0.pxb"), "rb") as f:
+            code, result = http_request(port, "/update", method="POST", data=f.read())
+        assert code == 409 and result["error"] == "boot_not_confirmed", (code, result)
+        assert before == [sha256_disk_slice(disk, *r) for r in ranges]
+        code, status = http_request(port, "/status")
+        assert code == 200 and status["meta"]["seq"] == staged["seq"], status
+        assert status["meta"]["state"] == "TRIAL" and status["meta"]["pending_slot"] == "B", status
+        print("  PASS: HTTP 409, both staged partitions and trial sequence unchanged")
+    finally:
+        stop_qemu(proc, vars_copy)
+
+
 def main() -> int:
     try:
         test_1_healthy_slot_a()
@@ -893,7 +919,8 @@ def main() -> int:
         test_9_mid_flash_sigkill_power_cut_recovery()
         test_10_live_ota_healthcheck_fail_wdt_rollback()
         test_11_live_ota_a_to_b_to_a_roundtrip()
-        print("\nALL 11 LIVE QEMU VERIFICATION TESTS PASSED!")
+        test_12_pending_trial_is_immutable()
+        print("\nALL 12 LIVE QEMU VERIFICATION TESTS PASSED!")
         return 0
     except Exception as exc:
         print(f"\nTEST FAILED: {exc}", file=sys.stderr)

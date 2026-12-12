@@ -890,10 +890,10 @@ class MissionControlController:
             ev_title = f"Refused with HTTP {http_status}"
             if http_status == 403:
                 ev_detail = "Ed25519 signature mismatch in 256-byte header · 0 bytes written"
-            elif http_status == 409:
+            elif http_status == 409 and err_detail.startswith("downgrade_rejected("):
                 ev_detail = "Older release blocked by monotonic version floor · 0 bytes written"
             else:
-                ev_detail = f"{err_detail} · 0 bytes written"
+                ev_detail = err_detail
 
         with self._lock:
             self._ota_pushing = False

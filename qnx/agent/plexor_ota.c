@@ -304,6 +304,16 @@ plexor_ota_err_t plexor_ota_install_stream(
         return out->err;
     }
 
+    /* A staged slot is already bootable, even before the first reboot.
+     * An interrupted replacement would leave TRIAL pointing at mixed images. */
+    if (pair.current.state != PLEXOR_STATE_CONFIRMED) {
+        close(disk_fd);
+        ota_finish_state(ctx, "rejected_unconfirmed_boot", hdr.version_str);
+        out->err = PLEXOR_OTA_ERR_BUSY;
+        copy_str_safe(out->detail, sizeof(out->detail), "boot_not_confirmed");
+        return out->err;
+    }
+
     /* Monotonic anti-downgrade gate: reject any epoch strictly below min_epoch */
     if (hdr.epoch < pair.current.min_epoch) {
         close(disk_fd);

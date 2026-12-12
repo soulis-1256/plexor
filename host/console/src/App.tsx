@@ -300,7 +300,7 @@ export function App() {
     setBusy(true);
     try {
       const res = await pushBundle({ bundle_id: 'v1-downgrade', reboot: false });
-      if (!res.ok && res.http_status === 409) {
+      if (!res.ok && res.http_status === 409 && String(res.response?.error).startsWith('downgrade_rejected(')) {
         setSecurityChecks((p) => ({ ...p, downgrade: true }));
         addRejectionStamp({
           id: Date.now(),
