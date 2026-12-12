@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-QGuard End-to-End Live QEMU Verification Suite
+Plexor End-to-End Live QEMU Verification Suite
 
 Tests against real QEMU + OVMF UEFI + Intel i6300esb PCI hardware watchdog + VirtIO NIC:
   Test 1: Healthy Slot A cold boot (raw IFS_A, GPT ROOT_A, io-sock/DHCP, TCP /status)
@@ -12,7 +12,7 @@ Tests against real QEMU + OVMF UEFI + Intel i6300esb PCI hardware watchdog + Vir
   Test 7: Live full-OS A->B OTA over TCP (39 MiB IFS+ROOT v2.0.0) -> sysmgr_reboot -> commit -> downgrade reject (409)
   Test 8: Live TCP OTA of signed hanging kernel -> sysmgr_reboot -> real i6300esb WDT reset -> rollback to Slot A
   Test 9: Real mid-flash SIGKILL power-cut survival (partial IFS_B overwrite -> clean Slot A recovery)
-  Test 10: Live TCP OTA of full-boot OS with failing checks.d/ hook -> qguard-verify vetoes commit -> WDT rollback to Slot A
+  Test 10: Live TCP OTA of full-boot OS with failing checks.d/ hook -> plexor-verify vetoes commit -> WDT rollback to Slot A
   Test 11: Live bidirectional A->B->A full-OS roundtrip OTA (v1.0.0 -> v2.0.0 -> v3.0.0) + monotonic epoch=2 downgrade rejection (409)
 """
 
@@ -31,14 +31,14 @@ import uuid
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(ROOT, "build")
-META_TOOL = os.path.join(BUILD, "qguard-meta")
+META_TOOL = os.path.join(BUILD, "plexor-meta")
 
-if os.environ.get("QGUARD_IN_DOCKER") != "1":
-    sys.exit("ERROR: smoke_test.py must run inside the QGuard Docker container (use 'make smoke').")
+if os.environ.get("PLEXOR_IN_DOCKER") != "1":
+    sys.exit("ERROR: smoke_test.py must run inside the Plexor Docker container (use 'make smoke').")
 
 OVMF_CODE = os.environ.get("OVMF_CODE", "/usr/share/OVMF/OVMF_CODE_4M.fd")
 OVMF_VARS_SRC = os.environ.get("OVMF_VARS_SRC", "/usr/share/OVMF/OVMF_VARS_4M.fd")
-IFS_B_PART_GUID = uuid.UUID("51475244-4D45-5441-5041-525400000004").bytes_le
+IFS_B_PART_GUID = uuid.UUID("504C5852-4D45-5441-5041-525400000004").bytes_le
 
 
 def alloc_free_port() -> int:
@@ -247,7 +247,7 @@ def run_qemu_until(
 def test_1_healthy_slot_a() -> None:
     print("\n=== TEST 1: Healthy Slot A Cold Boot (Raw IFS_A + GPT ROOT_A + io-sock/DHCP + TCP /status) ===")
     disk = os.path.join(BUILD, "test1-slot-a.img")
-    shutil.copyfile(os.path.join(BUILD, "qguard-disk-hang.img"), disk)
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-hang.img"), disk)
     port = alloc_free_port()
 
     def check_status(_proc, p: int) -> str:
@@ -266,23 +266,23 @@ def test_1_healthy_slot_a() -> None:
     log = run_qemu_until(
         disk,
         markers=[
-            "[QGUARD-UEFI] QNX 8.0 A/B Boot Switcher",
+            "[PLEXOR-UEFI] QNX 8.0 A/B Boot Switcher",
             "i6300esb PCI watchdog detected",
             "STATE=CONFIRMED -> booting Slot A",
             "Chainloading raw GPT partition IFS_A",
             "Loaded raw IFS PE32+",
-            "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v1.0.0)",
+            "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v1.0.0)",
             "GPT-resolved ROOT_A -> /dev/hd0.qnx6.4",
             "VERSION=1.0.0",
             "inet 10.0.2.15",
-            "[qguardd] Listening on 0.0.0.0:8080",
-            "[qguard-verify] CHECK system_mount: PASS",
-            "[qguard-verify] CHECK data_rw: PASS",
-            "[qguard-verify] CHECK net_iface: PASS",
-            "[qguard-verify] CHECK ota_resmgr: PASS",
-            "[qguard-verify] CHECK ota_http: PASS",
-            "[qguard-verify] CHECK hook:10-core-devs: PASS",
-            "[qguard-verify] ALL CHECKS PASSED -> Slot A CONFIRMED",
+            "[plexord] Listening on 0.0.0.0:8080",
+            "[plexor-verify] CHECK system_mount: PASS",
+            "[plexor-verify] CHECK data_rw: PASS",
+            "[plexor-verify] CHECK net_iface: PASS",
+            "[plexor-verify] CHECK ota_resmgr: PASS",
+            "[plexor-verify] CHECK ota_http: PASS",
+            "[plexor-verify] CHECK hook:10-core-devs: PASS",
+            "[plexor-verify] ALL CHECKS PASSED -> Slot A CONFIRMED",
             "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
         ],
         timeout_sec=35.0,
@@ -297,7 +297,7 @@ def test_1_healthy_slot_a() -> None:
 def test_2_hanging_slot_b_wdt_rollback() -> None:
     print("\n=== TEST 2: Broken/Hanging Slot B (Raw IFS_B) -> Real i6300esb WDT Reset -> Auto-Rollback ===")
     disk = os.path.join(BUILD, "test2-rollback.img")
-    shutil.copyfile(os.path.join(BUILD, "qguard-disk-hang.img"), disk)
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-hang.img"), disk)
 
     subprocess.run([META_TOOL, "trial", disk, "B", "1", "6"], check=True)
 
@@ -312,7 +312,7 @@ def test_2_hanging_slot_b_wdt_rollback() -> None:
             "PREVIOUS BOOT TRIGGERED WDT RESET!",
             "TRIAL EXHAUSTED -> AUTOMATIC ROLLBACK TO SLOT A (rollback_count=1)",
             "Chainloading raw GPT partition IFS_A",
-            "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v1.0.0)",
+            "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v1.0.0)",
             "inet 10.0.2.15",
             "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
         ],
@@ -330,7 +330,7 @@ def test_2_hanging_slot_b_wdt_rollback() -> None:
 def test_3_healthy_slot_b_trial_commit() -> None:
     print("\n=== TEST 3: Healthy Slot A -> Raw IFS_B Trial -> QNX Commit & WDT Disarm + TCP /status ===")
     disk = os.path.join(BUILD, "test3-commit-b.img")
-    shutil.copyfile(os.path.join(BUILD, "qguard-disk-good.img"), disk)
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-good.img"), disk)
     port = alloc_free_port()
 
     subprocess.run([META_TOOL, "trial", disk, "B", "1", "6"], check=True)
@@ -352,18 +352,18 @@ def test_3_healthy_slot_b_trial_commit() -> None:
             "STATE=TRIAL -> booting Slot B",
             "Armed i6300esb hardware watchdog (6s) BEFORE QNX chainload",
             "Chainloading raw GPT partition IFS_B",
-            "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v2.0.0)",
+            "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v2.0.0)",
             "GPT-resolved ROOT_B -> /dev/hd0.qnx6.5",
             "VERSION=2.0.0",
             "inet 10.0.2.15",
-            "[qguardd] Listening on 0.0.0.0:8080",
-            "[qguard-verify] CHECK hook:10-core-devs: PASS",
-            "[qguard-verify] ALL CHECKS PASSED -> COMMITTED Slot B",
+            "[plexord] Listening on 0.0.0.0:8080",
+            "[plexor-verify] CHECK hook:10-core-devs: PASS",
+            "[plexor-verify] ALL CHECKS PASSED -> COMMITTED Slot B",
             "[QNX-SLOT-B] HEALTHY BOOT COMPLETE",
         ],
         timeout_sec=35.0,
         hold_after_sec=8.0,
-        forbid_after="[QGUARD-UEFI]",
+        forbid_after="[PLEXOR-UEFI]",
         hostfwd_port=port,
         on_ready=check_slot_b_status,
     )
@@ -378,7 +378,7 @@ def test_3_healthy_slot_b_trial_commit() -> None:
 def test_4_corrupt_raw_ifs_b_rollback() -> None:
     print("\n=== TEST 4: Corrupt/Dead-on-Arrival Raw IFS_B -> UEFI Fails Closed -> WDT Rollback to Slot A ===")
     disk = os.path.join(BUILD, "test4-corrupt-ifs.img")
-    shutil.copyfile(os.path.join(BUILD, "qguard-disk-good.img"), disk)
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-good.img"), disk)
 
     ifs_b_off, _ = find_gpt_part_range(disk, IFS_B_PART_GUID)
     with open(disk, "r+b") as f:
@@ -413,7 +413,7 @@ def test_4_corrupt_raw_ifs_b_rollback() -> None:
 def test_5_host_guest_networking_and_dev_ota() -> None:
     print("\n=== TEST 5: Live Host<->Guest TCP/HTTP Contract, Native /dev/ota/status & Gateway Ping ===")
     disk = os.path.join(BUILD, "test5-net.img")
-    shutil.copyfile(os.path.join(BUILD, "qguard-disk-good.img"), disk)
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-good.img"), disk)
     port = alloc_free_port()
 
     def verify_network_and_resmgr(proc: subprocess.Popen, p: int) -> str:
@@ -453,14 +453,14 @@ def test_5_host_guest_networking_and_dev_ota() -> None:
         proc.stdin.flush()
         out2 = wait_markers(proc, ["64 bytes from 10.0.2.2", "1 packets transmitted, 1 packets received"], timeout_sec=10.0)
 
-        # 4. Verify zero resident healthcheck daemon (qguard-verify exited cleanly; qguardd running)
+        # 4. Verify zero resident healthcheck daemon (plexor-verify exited cleanly; plexord running)
         # Split the sentinel string in the command so serial TTY echo does not trigger early match.
         proc.stdin.write(b"pidin -F '%n'; echo __PIDIN_\"END\"__\n")
         proc.stdin.flush()
         out3 = wait_markers(proc, ["__PIDIN_END__"], timeout_sec=10.0)
         pidin_body = out3.split("__PIDIN_END__")[0]
-        assert "qguardd" in pidin_body, f"Expected qguardd in pidin output:\n{pidin_body}"
-        assert "qguard-verify" not in pidin_body, f"qguard-verify should have exited (one-shot), found in:\n{pidin_body}"
+        assert "plexord" in pidin_body, f"Expected plexord in pidin output:\n{pidin_body}"
+        assert "plexor-verify" not in pidin_body, f"plexor-verify should have exited (one-shot), found in:\n{pidin_body}"
 
         print(f"  Verified HTTP 200/404/405 over TCP 127.0.0.1:{p}, native QNX /dev/ota/status JSON, ping -> 10.0.2.2, and zero resident verifier daemon!")
         return out1 + out2 + out3
@@ -469,14 +469,14 @@ def test_5_host_guest_networking_and_dev_ota() -> None:
         disk,
         markers=[
             "inet 10.0.2.15",
-            "[qguardd] Listening on 0.0.0.0:8080",
-            "[qguard-verify] CHECK system_mount: PASS",
-            "[qguard-verify] CHECK data_rw: PASS",
-            "[qguard-verify] CHECK net_iface: PASS",
-            "[qguard-verify] CHECK ota_resmgr: PASS",
-            "[qguard-verify] CHECK ota_http: PASS",
-            "[qguard-verify] CHECK hook:10-core-devs: PASS",
-            "[qguard-verify] ALL CHECKS PASSED -> Slot A CONFIRMED",
+            "[plexord] Listening on 0.0.0.0:8080",
+            "[plexor-verify] CHECK system_mount: PASS",
+            "[plexor-verify] CHECK data_rw: PASS",
+            "[plexor-verify] CHECK net_iface: PASS",
+            "[plexor-verify] CHECK ota_resmgr: PASS",
+            "[plexor-verify] CHECK ota_http: PASS",
+            "[plexor-verify] CHECK hook:10-core-devs: PASS",
+            "[plexor-verify] ALL CHECKS PASSED -> Slot A CONFIRMED",
             "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
         ],
         timeout_sec=35.0,
@@ -491,12 +491,12 @@ def test_5_host_guest_networking_and_dev_ota() -> None:
 def test_6_tampered_bundle_rejection() -> None:
     print("\n=== TEST 6: Live Tampered Ed25519 Signature (403) & Payload SHA-256 Mismatch (422) Rejection ===")
     disk = os.path.join(BUILD, "test6-tamper.img")
-    shutil.copyfile(os.path.join(BUILD, "qguard-disk-ota.img"), disk)
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-ota.img"), disk)
     ifs_b_off, ifs_b_len = find_gpt_part_range(disk, IFS_B_PART_GUID)
     ifs_b_hash_before = sha256_disk_slice(disk, ifs_b_off, ifs_b_len)
     port = alloc_free_port()
 
-    with open(os.path.join(BUILD, "update-v2-hang.qgb"), "rb") as f:
+    with open(os.path.join(BUILD, "update-v2-hang.pxb"), "rb") as f:
         valid_small_bundle = f.read()
 
     # 6a. Flip 1 bit in the Ed25519 signature (byte 200 inside [192..255])
@@ -511,7 +511,7 @@ def test_6_tampered_bundle_rejection() -> None:
     try:
         log = wait_markers(
             proc,
-            ["inet 10.0.2.15", "[qguardd] Listening on 0.0.0.0:8080", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            ["inet 10.0.2.15", "[plexord] Listening on 0.0.0.0:8080", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
             timeout_sec=35.0,
         )
 
@@ -525,12 +525,12 @@ def test_6_tampered_bundle_rejection() -> None:
         # Verify zero sectors of IFS_B were modified after 403 rejection
         assert sha256_disk_slice(disk, ifs_b_off, ifs_b_len) == ifs_b_hash_before, "IFS_B modified despite 403!"
 
-        # 6b: Tampered payload after valid header MUST fail SHA-256 check with 422 without changing QGUARD_META
+        # 6b: Tampered payload after valid header MUST fail SHA-256 check with 422 without changing PLEXOR_META
         code2, body2 = http_request(port, "/update", method="POST", data=bytes(bad_payload_bundle))
         assert code2 == 422 and body2.get("error") == "ifs_sha256_mismatch", (code2, body2)
         code_s2, st2 = http_request(port, "/status")
         assert code_s2 == 200 and st2["meta"]["seq"] == 1 and st2["meta"]["state"] == "CONFIRMED", st2
-        print(f"  6b PASS: Tampered payload rejected with HTTP {code2} ({body2['error']}), QGUARD_META untouched (seq=1)")
+        print(f"  6b PASS: Tampered payload rejected with HTTP {code2} ({body2['error']}), PLEXOR_META untouched (seq=1)")
 
         with open(os.path.join(BUILD, "test6.log"), "w") as f:
             f.write(log)
@@ -541,12 +541,12 @@ def test_6_tampered_bundle_rejection() -> None:
 def test_7_live_ota_a_to_b_and_downgrade_rejection() -> None:
     print("\n=== TEST 7: Live Full-OS A->B OTA over TCP (v1.0.0 -> v2.0.0) + Anti-Downgrade Rejection (409) ===")
     disk = os.path.join(BUILD, "test7-live-ota.img")
-    shutil.copyfile(os.path.join(BUILD, "qguard-disk-ota.img"), disk)
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-ota.img"), disk)
     port = alloc_free_port()
 
-    with open(os.path.join(BUILD, "update-v2.0.0.qgb"), "rb") as f:
+    with open(os.path.join(BUILD, "update-v2.0.0.pxb"), "rb") as f:
         v2_bundle = f.read()
-    with open(os.path.join(BUILD, "update-v1-downgrade.qgb"), "rb") as f:
+    with open(os.path.join(BUILD, "update-v1-downgrade.pxb"), "rb") as f:
         v1_downgrade_bundle = f.read()
 
     proc, vars_copy = spawn_qemu(disk, hostfwd_port=port)
@@ -554,7 +554,7 @@ def test_7_live_ota_a_to_b_and_downgrade_rejection() -> None:
         t0 = time.monotonic()
         log = wait_markers(
             proc,
-            ["[QNX-QGUARD] Booting QNX Neutrino 8.0 (v1.0.0)", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            ["[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v1.0.0)", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
             timeout_sec=35.0,
         )
 
@@ -575,7 +575,7 @@ def test_7_live_ota_a_to_b_and_downgrade_rejection() -> None:
                 "STATE=TRIAL -> booting Slot B",
                 "Armed i6300esb hardware watchdog (8s) BEFORE QNX chainload",
                 "Chainloading raw GPT partition IFS_B",
-                "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v2.0.0)",
+                "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v2.0.0)",
                 "GPT-resolved ROOT_B -> /dev/hd0.qnx6.5",
                 "VERSION=2.0.0",
                 "COMMITTED Slot B",
@@ -608,10 +608,10 @@ def test_7_live_ota_a_to_b_and_downgrade_rejection() -> None:
 def test_8_live_ota_hanging_kernel_wdt_rollback() -> None:
     print("\n=== TEST 8: Live TCP OTA of Signed Hanging Kernel -> WDT Reset -> Auto-Rollback to Slot A ===")
     disk = os.path.join(BUILD, "test8-ota-hang.img")
-    shutil.copyfile(os.path.join(BUILD, "qguard-disk-ota.img"), disk)
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-ota.img"), disk)
     port = alloc_free_port()
 
-    with open(os.path.join(BUILD, "update-v2-hang.qgb"), "rb") as f:
+    with open(os.path.join(BUILD, "update-v2-hang.pxb"), "rb") as f:
         hang_bundle = f.read()
 
     proc, vars_copy = spawn_qemu(disk, hostfwd_port=port)
@@ -654,21 +654,21 @@ def test_8_live_ota_hanging_kernel_wdt_rollback() -> None:
 def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
     print("\n=== TEST 9: Real Mid-Flash SIGKILL Power-Cut Survival & Clean Slot A Recovery ===")
     disk = os.path.join(BUILD, "test9-powercut.img")
-    shutil.copyfile(os.path.join(BUILD, "qguard-disk-ota.img"), disk)
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-ota.img"), disk)
     ifs_b_off, ifs_b_len = find_gpt_part_range(disk, IFS_B_PART_GUID)
     ifs_b_hash_before = sha256_disk_slice(disk, ifs_b_off, ifs_b_len)
 
-    with open(os.path.join(BUILD, "update-v2.0.0.qgb"), "rb") as f:
+    with open(os.path.join(BUILD, "update-v2.0.0.pxb"), "rb") as f:
         v2_bundle = f.read()
 
-    # Phase 1: Boot Slot A, start streaming update-v2.0.0.qgb, pause mid-stream, and SIGKILL QEMU!
+    # Phase 1: Boot Slot A, start streaming update-v2.0.0.pxb, pause mid-stream, and SIGKILL QEMU!
     port1 = alloc_free_port()
     proc1, vars1 = spawn_qemu(disk, hostfwd_port=port1)
     stream_sock = None
     try:
         log1 = wait_markers(
             proc1,
-            ["[qguardd] Listening on 0.0.0.0:8080", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            ["[plexord] Listening on 0.0.0.0:8080", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
             timeout_sec=35.0,
         )
 
@@ -682,12 +682,12 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
             f"Connection: close\r\n\r\n"
         ).encode("ascii")
         # Send HTTP headers + 256B signed header + full IFS_B (fsync'd) + 1 MiB into ROOT_B,
-        # then hold socket open so qguardd is deterministically mid-flash on ROOT_B.
+        # then hold socket open so plexord is deterministically mid-flash on ROOT_B.
         partial_bytes = 256 + (6 * 1024 * 1024)
         stream_sock.sendall(hdr)
         stream_sock.sendall(v2_bundle[:partial_bytes])
 
-        # Concurrently poll GET /status until qguardd confirms >5.5 MiB written (IFS_B fsync'd, ROOT_B in progress)
+        # Concurrently poll GET /status until plexord confirms >5.5 MiB written (IFS_B fsync'd, ROOT_B in progress)
         observed_written = 0
         poll_deadline = time.monotonic() + 20.0
         while time.monotonic() < poll_deadline:
@@ -711,12 +711,12 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
 
     # Verify disk state immediately after power cut:
     #   - IFS_B WAS partially overwritten (proving real mid-flash interruption)
-    #   - QGUARD_META STILL points cleanly to CONFIRMED Slot A seq=1
+    #   - PLEXOR_META STILL points cleanly to CONFIRMED Slot A seq=1
     ifs_b_hash_after = sha256_disk_slice(disk, ifs_b_off, ifs_b_len)
     assert ifs_b_hash_after != ifs_b_hash_before, "Expected partial write to IFS_B before SIGKILL!"
     dump = subprocess.check_output([META_TOOL, "dump", disk], text=True)
     assert "active=A" in dump and "state=CONFIRMED" in dump and "seq=1" in dump, dump
-    print("  Verified disk post-SIGKILL: IFS_B partially overwritten, QGUARD_META intact (active=A, CONFIRMED, seq=1)")
+    print("  Verified disk post-SIGKILL: IFS_B partially overwritten, PLEXOR_META intact (active=A, CONFIRMED, seq=1)")
 
     # Phase 2: Cold-boot fresh QEMU from that exact power-cut disk image -> Slot A recovers cleanly!
     port2 = alloc_free_port()
@@ -732,7 +732,7 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
         disk,
         markers=[
             "STATE=CONFIRMED -> booting Slot A",
-            "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v1.0.0)",
+            "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v1.0.0)",
             "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
         ],
         timeout_sec=35.0,
@@ -747,10 +747,10 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
 def test_10_live_ota_healthcheck_fail_wdt_rollback() -> None:
     print("\n=== TEST 10: Live TCP OTA of Full-Boot OS with Failing checks.d/ Hook -> Veto Commit -> WDT Rollback ===")
     disk = os.path.join(BUILD, "test10-badcheck.img")
-    shutil.copyfile(os.path.join(BUILD, "qguard-disk-ota.img"), disk)
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-ota.img"), disk)
     port = alloc_free_port()
 
-    with open(os.path.join(BUILD, "update-v2-badcheck.qgb"), "rb") as f:
+    with open(os.path.join(BUILD, "update-v2-badcheck.pxb"), "rb") as f:
         badcheck_bundle = f.read()
 
     proc, vars_copy = spawn_qemu(disk, hostfwd_port=port)
@@ -766,18 +766,18 @@ def test_10_live_ota_healthcheck_fail_wdt_rollback() -> None:
         assert c_up == 200 and up_body["staged_slot"] == "B" and up_body["version"] == "2.0.0-badcheck", (c_up, up_body)
         print(f"  Streamed {len(badcheck_bundle)} bytes (v2.0.0-badcheck) -> staged Slot B; rebooting into trial...")
 
-        # Candidate Slot B boots full QNX OS + io-sock + qguardd, passes core checks,
-        # then checks.d/50-app-selftest fails -> qguard-verify vetoes commit -> WDT resets -> Slot A!
+        # Candidate Slot B boots full QNX OS + io-sock + plexord, passes core checks,
+        # then checks.d/50-app-selftest fails -> plexor-verify vetoes commit -> WDT resets -> Slot A!
         log = wait_markers(
             proc,
             [
                 "STATE=TRIAL -> booting Slot B",
                 "Armed i6300esb hardware watchdog (8s) BEFORE QNX chainload",
                 "VERSION=2.0.0-badcheck",
-                "[qguard-verify] CHECK ota_http: PASS",
-                "[qguard-verify] CHECK hook:10-core-devs: PASS",
-                "[qguard-verify] CHECK hook:50-app-selftest: FAIL (exit=1)",
-                "[qguard-verify] VERIFICATION FAILED -> Slot B NOT committed",
+                "[plexor-verify] CHECK ota_http: PASS",
+                "[plexor-verify] CHECK hook:10-core-devs: PASS",
+                "[plexor-verify] CHECK hook:50-app-selftest: FAIL (exit=1)",
+                "[plexor-verify] VERIFICATION FAILED -> Slot B NOT committed",
                 "PREVIOUS BOOT TRIGGERED WDT RESET!",
                 "TRIAL EXHAUSTED -> AUTOMATIC ROLLBACK TO SLOT A (rollback_count=1)",
                 "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
@@ -804,12 +804,12 @@ def test_10_live_ota_healthcheck_fail_wdt_rollback() -> None:
 def test_11_live_ota_a_to_b_to_a_roundtrip() -> None:
     print("\n=== TEST 11: Live Full-OS Bidirectional Roundtrip A->B->A (v1.0.0 -> v2.0.0 -> v3.0.0) + Epoch Escalation ===")
     disk = os.path.join(BUILD, "test11-roundtrip.img")
-    shutil.copyfile(os.path.join(BUILD, "qguard-disk-ota.img"), disk)
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-ota.img"), disk)
     port = alloc_free_port()
 
-    with open(os.path.join(BUILD, "update-v2.0.0.qgb"), "rb") as f:
+    with open(os.path.join(BUILD, "update-v2.0.0.pxb"), "rb") as f:
         v2_bundle = f.read()
-    with open(os.path.join(BUILD, "update-v3.0.0.qgb"), "rb") as f:
+    with open(os.path.join(BUILD, "update-v3.0.0.pxb"), "rb") as f:
         v3_bundle = f.read()
 
     proc, vars_copy = spawn_qemu(disk, hostfwd_port=port)
@@ -817,7 +817,7 @@ def test_11_live_ota_a_to_b_to_a_roundtrip() -> None:
         t0 = time.monotonic()
         log = wait_markers(
             proc,
-            ["[QNX-QGUARD] Booting QNX Neutrino 8.0 (v1.0.0)", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            ["[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v1.0.0)", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
             timeout_sec=35.0,
         )
 
@@ -829,7 +829,7 @@ def test_11_live_ota_a_to_b_to_a_roundtrip() -> None:
             [
                 "STATE=TRIAL -> booting Slot B",
                 "Chainloading raw GPT partition IFS_B",
-                "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v2.0.0)",
+                "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v2.0.0)",
                 "COMMITTED Slot B",
                 "[QNX-SLOT-B] HEALTHY BOOT COMPLETE",
             ],
@@ -849,7 +849,7 @@ def test_11_live_ota_a_to_b_to_a_roundtrip() -> None:
                 "STATE=TRIAL -> booting Slot A",
                 "Armed i6300esb hardware watchdog (8s) BEFORE QNX chainload",
                 "Chainloading raw GPT partition IFS_A",
-                "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v3.0.0)",
+                "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v3.0.0)",
                 "GPT-resolved ROOT_A -> /dev/hd0.qnx6.4",
                 "VERSION=3.0.0",
                 "COMMITTED Slot A",
@@ -869,7 +869,7 @@ def test_11_live_ota_a_to_b_to_a_roundtrip() -> None:
         c_dg, dg_body = http_request(port, "/update", method="POST", data=v2_bundle, timeout=30.0)
         assert c_dg == 409 and "downgrade_rejected" in dg_body.get("error", ""), (c_dg, dg_body)
 
-        # Also verify host qguard-meta dump-json matches live QNX state
+        # Also verify host plexor-meta dump-json matches live QNX state
         disk_json = json.loads(subprocess.check_output([META_TOOL, "dump-json", disk], text=True))
         assert disk_json["active_slot"] == "A" and disk_json["state"] == "CONFIRMED" and disk_json["min_epoch"] == 3, disk_json
 

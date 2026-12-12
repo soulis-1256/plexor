@@ -18,7 +18,7 @@ type SerialFilter = 'all' | 'uefi' | 'verify' | 'fault';
 
 const GPT_LAYOUT = [
   { name: 'ESP', size: '64 MiB', fs: 'FAT32 (RO)', role: 'UEFI switcher only — 0 writes during OTA' },
-  { name: 'QGUARD_META', size: '1 MiB', fs: 'Raw ping-pong', role: 'Copy 0 (0x0000) & Copy 1 (0x1000) + CRC32' },
+  { name: 'PLEXOR_META', size: '1 MiB', fs: 'Raw ping-pong', role: 'Copy 0 (0x0000) & Copy 1 (0x1000) + CRC32' },
   { name: 'IFS_A', size: '16 MiB', fs: 'Raw PE32+', role: 'Slot A boot kernel & initramfs' },
   { name: 'IFS_B', size: '16 MiB', fs: 'Raw PE32+', role: 'Slot B boot kernel & initramfs' },
   { name: 'ROOT_A', size: '32 MiB', fs: 'QNX6', role: 'Slot A immutable /system root' },
@@ -165,7 +165,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
             class={`drawer-tab ${tab() === 'upload' ? 'is-active' : ''}`}
             onClick={() => setTab('upload')}
           >
-            Upload .qgb &amp; Events
+            Upload .pxb &amp; Events
           </button>
         </div>
 
@@ -217,7 +217,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
             <div class="meta-scroll">
               <section class="insp-section">
                 <div class="insp-section-head">
-                  <h3>Ping-Pong Boot Metadata (QGUARD_META)</h3>
+                  <h3>Ping-Pong Boot Metadata (PLEXOR_META)</h3>
                   <span class="insp-mono">
                     {props.state.target ? 'Live QNX target' : 'Offline raw GPT read'}
                   </span>
@@ -287,7 +287,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
 
               <section class="insp-section">
                 <div class="insp-section-head">
-                  <h3>Last Post-Boot Verification Checks (qguard-verify)</h3>
+                  <h3>Last Post-Boot Verification Checks (plexor-verify)</h3>
                   <span class="insp-mono">{props.state.boot_pipeline.checks.length} checks</span>
                 </div>
                 <Show
@@ -345,17 +345,17 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
             <div class="meta-scroll">
               <section class="insp-section">
                 <div class="insp-section-head">
-                  <h3>Upload Custom Signed .qgb Bundle</h3>
+                  <h3>Upload Custom Signed .pxb Bundle</h3>
                   <span class="insp-mono">POST /api/ota/upload</span>
                 </div>
                 <p class="insp-desc">
-                  Push any Ed25519-signed QGuard bundle directly to the live QNX target over HTTP.
+                  Push any Ed25519-signed Plexor bundle directly to the live QNX target over HTTP.
                 </p>
                 <div class="upload-row">
                   <input
                     ref={fileInput}
                     type="file"
-                    accept=".qgb"
+                    accept=".pxb"
                     class="hidden-file"
                     onChange={(e) => void triggerUpload(e.currentTarget.files?.[0])}
                   />
@@ -366,7 +366,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                     onClick={() => fileInput?.click()}
                   >
                     <Upload size={14} />
-                    <span>Choose .qgb File</span>
+                    <span>Choose .pxb File</span>
                   </button>
                   <label class="native-toggle">
                     <input

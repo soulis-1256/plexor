@@ -9,7 +9,7 @@
  *   QNX's pci_hw-Intel_x86.so widens pci_device_cfg_rd8/wr8/rd16 to 32-bit DWORD
  *   transactions, which QEMU's hw/watchdog/wdt_i6300esb.c ignores because it checks
  *   strict access widths (len == 2 on 0x60, len == 1 on 0x68). Isolating that quirk
- *   inside this HAL driver keeps the rest of QGuard 100% portable.
+ *   inside this HAL driver keeps the rest of Plexor 100% portable.
  */
 
 #include <errno.h>
@@ -23,16 +23,16 @@
 #include <hw/inout.h>
 #include <pci/pci.h>
 
-#include "qguard_meta.h"
-#include "qguard_wdt_hal.h"
+#include "plexor_meta.h"
+#include "plexor_wdt_hal.h"
 
 /*
  * Serialize libpci attach/detach and two-step 0xCF8/0xCFC x86 PCI config cycles
- * across qguardd's concurrent HTTP workers and /dev/ota resource manager thread.
+ * across plexord's concurrent HTTP workers and /dev/ota resource manager thread.
  */
 static pthread_mutex_t g_esb_lock = PTHREAD_MUTEX_INITIALIZER;
 
-struct qguard_wdt_handle {
+struct plexor_wdt_handle {
     pci_bdf_t         bdf;
     pci_devhdl_t      hdl;
     volatile uint8_t *mmio;
@@ -71,31 +71,31 @@ static void esb_cfg_wr16(pci_bdf_t bdf, uint8_t reg, uint16_t val)
     out16(0xCFCu + (reg & 2u), val);
 }
 
-static inline void esb_mmio_wr16(qguard_wdt_t *w, uint32_t off, uint16_t val)
+static inline void esb_mmio_wr16(plexor_wdt_t *w, uint32_t off, uint16_t val)
 {
     *(volatile uint16_t *)(w->mmio + off) = val;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
 }
 
-static inline uint16_t esb_mmio_rd16(qguard_wdt_t *w, uint32_t off)
+static inline uint16_t esb_mmio_rd16(plexor_wdt_t *w, uint32_t off)
 {
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     return *(volatile uint16_t *)(w->mmio + off);
 }
 
-static inline void esb_mmio_wr32(qguard_wdt_t *w, uint32_t off, uint32_t val)
+static inline void esb_mmio_wr32(plexor_wdt_t *w, uint32_t off, uint32_t val)
 {
     *(volatile uint32_t *)(w->mmio + off) = val;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
 }
 
-static void esb_unlock(qguard_wdt_t *w)
+static void esb_unlock(plexor_wdt_t *w)
 {
     esb_mmio_wr16(w, I6300ESB_MMIO_RELOAD, I6300ESB_UNLOCK1);
     esb_mmio_wr16(w, I6300ESB_MMIO_RELOAD, I6300ESB_UNLOCK2);
 }
 
-static int i6300esb_open(qguard_wdt_t **out_handle)
+static int i6300esb_open(plexor_wdt_t **out_handle)
 {
     if (!out_handle) {
         errno = EINVAL;
@@ -162,7 +162,7 @@ static int i6300esb_open(qguard_wdt_t **out_handle)
         return -1;
     }
 
-    qguard_wdt_t *w = (qguard_wdt_t *)calloc(1, sizeof(*w));
+    plexor_wdt_t *w = (plexor_wdt_t *)calloc(1, sizeof(*w));
     if (!w) {
         int saved = errno;
         munmap_device_memory(ptr, sz);
@@ -180,14 +180,14 @@ static int i6300esb_open(qguard_wdt_t **out_handle)
     return 0;
 }
 
-static int i6300esb_arm(qguard_wdt_t *w, uint32_t timeout_sec)
+static int i6300esb_arm(plexor_wdt_t *w, uint32_t timeout_sec)
 {
     if (!w) {
         errno = EINVAL;
         return -1;
     }
 
-    uint32_t preload = qguard_i6300esb_preload_for_sec(timeout_sec);
+    uint32_t preload = plexor_i6300esb_preload_for_sec(timeout_sec);
 
     /* Disable first so the 0 -> 1 enable transition starts cleanly at stage 1 */
     esb_cfg_wr8(w->bdf, I6300ESB_LOCK_REG, 0x00u);
@@ -211,7 +211,7 @@ static int i6300esb_arm(qguard_wdt_t *w, uint32_t timeout_sec)
     return 0;
 }
 
-static int i6300esb_pet(qguard_wdt_t *w)
+static int i6300esb_pet(plexor_wdt_t *w)
 {
     if (!w) {
         errno = EINVAL;
@@ -222,7 +222,7 @@ static int i6300esb_pet(qguard_wdt_t *w)
     return 0;
 }
 
-static int i6300esb_disarm(qguard_wdt_t *w)
+static int i6300esb_disarm(plexor_wdt_t *w)
 {
     if (!w) {
         errno = EINVAL;
@@ -237,7 +237,7 @@ static int i6300esb_disarm(qguard_wdt_t *w)
     return 0;
 }
 
-static int i6300esb_get_info(qguard_wdt_t *w, qguard_wdt_info_t *out)
+static int i6300esb_get_info(plexor_wdt_t *w, plexor_wdt_info_t *out)
 {
     if (!w || !out) {
         errno = EINVAL;
@@ -257,7 +257,7 @@ static int i6300esb_get_info(qguard_wdt_t *w, qguard_wdt_info_t *out)
     return 0;
 }
 
-static void i6300esb_close(qguard_wdt_t *w)
+static void i6300esb_close(plexor_wdt_t *w)
 {
     if (!w) return;
     if (w->mmio) {
@@ -270,7 +270,7 @@ static void i6300esb_close(qguard_wdt_t *w)
     pthread_mutex_unlock(&g_esb_lock);
 }
 
-const qguard_wdt_ops_t qguard_wdt_i6300esb_ops = {
+const plexor_wdt_ops_t plexor_wdt_i6300esb_ops = {
     .name     = "i6300esb",
     .open     = i6300esb_open,
     .arm      = i6300esb_arm,
@@ -280,14 +280,14 @@ const qguard_wdt_ops_t qguard_wdt_i6300esb_ops = {
     .close    = i6300esb_close,
 };
 
-int qguard_wdt_open_default(const qguard_wdt_ops_t **out_ops, qguard_wdt_t **out_handle)
+int plexor_wdt_open_default(const plexor_wdt_ops_t **out_ops, plexor_wdt_t **out_handle)
 {
     if (!out_ops || !out_handle) {
         errno = EINVAL;
         return -1;
     }
-    if (qguard_wdt_i6300esb_ops.open(out_handle) == 0) {
-        *out_ops = &qguard_wdt_i6300esb_ops;
+    if (plexor_wdt_i6300esb_ops.open(out_handle) == 0) {
+        *out_ops = &plexor_wdt_i6300esb_ops;
         return 0;
     }
     return -1;

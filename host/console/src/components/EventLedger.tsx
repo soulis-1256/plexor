@@ -426,7 +426,7 @@ export function EventLedger(props: EventLedgerProps) {
 
     if (ev.title === 'Self-test runs' && checks.length > 0) {
       const passed = checks.filter((c) => c.status === 'pass').length;
-      return `qguard-verify · ${passed} of ${checks.length} checks passed${wdtSuffix}`;
+      return `plexor-verify · ${passed} of ${checks.length} checks passed${wdtSuffix}`;
     }
 
     if (ev.title === 'Self-test fails' && checks.length > 0) {

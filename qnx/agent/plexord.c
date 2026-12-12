@@ -1,12 +1,12 @@
 /*
- * qguardd.c - QGuard Target OTA & Telemetry Daemon (QNX 8.0)
+ * plexord.c - Plexor Target OTA & Telemetry Daemon (QNX 8.0)
  *
  * Exposes:
  *   1. Native QNX resource manager: /dev/ota/status (JSON) & /dev/ota/ctl
  *   2. Bounded HTTP/1.1 TCP endpoint on :8080 (configurable via -p):
  *        GET  /health             - Lightweight liveness probe
  *        GET  /status             - Live JSON telemetry (slot, OTA, ping-pong meta, WDT)
- *        POST /update[?reboot=1]  - Streaming signed .qgb bundle verifier & inactive-slot flasher
+ *        POST /update[?reboot=1]  - Streaming signed .pxb bundle verifier & inactive-slot flasher
  *        POST /reboot             - Clean filesystem sync & system reboot
  *
  * Daemonization (-b) binds and listens on TCP BEFORE forking, then attaches
@@ -30,25 +30,25 @@
 #include <sys/time.h>
 #include <unistd.h>
 
-#include "qguard_meta.h"
-#include "qguard_meta_io.h"
-#include "qguard_ota.h"
-#include "qguard_resmgr.h"
-#include "qguard_status.h"
+#include "plexor_meta.h"
+#include "plexor_meta_io.h"
+#include "plexor_ota.h"
+#include "plexor_resmgr.h"
+#include "plexor_status.h"
 
-#define QGUARDD_DEFAULT_PORT     8080u
-#define QGUARDD_MAX_REQ_HDR      4096u
-#define QGUARDD_MAX_BODY_BUF     4096u
-#define QGUARDD_HDR_TIMEOUT_SEC  5
-#define QGUARDD_OTA_TIMEOUT_SEC  30
-#define QGUARDD_MAX_WORKERS      4
+#define PLEXORD_DEFAULT_PORT     8080u
+#define PLEXORD_MAX_REQ_HDR      4096u
+#define PLEXORD_MAX_BODY_BUF     4096u
+#define PLEXORD_HDR_TIMEOUT_SEC  5
+#define PLEXORD_OTA_TIMEOUT_SEC  30
+#define PLEXORD_MAX_WORKERS      4
 
 static volatile sig_atomic_t g_stop = 0;
 static atomic_int g_active_workers = 0;
 
 typedef struct {
     int               cfd;
-    qguard_ota_ctx_t *ota_ctx;
+    plexor_ota_ctx_t *ota_ctx;
 } http_worker_arg_t;
 
 static void handle_term(int sig)
@@ -60,8 +60,8 @@ static void handle_term(int sig)
 static int parse_slot_arg(const char *s)
 {
     if (!s) return -1;
-    if (s[0] == 'A' || s[0] == 'a' || s[0] == '0') return QGUARD_SLOT_A;
-    if (s[0] == 'B' || s[0] == 'b' || s[0] == '1') return QGUARD_SLOT_B;
+    if (s[0] == 'A' || s[0] == 'a' || s[0] == '0') return PLEXOR_SLOT_A;
+    if (s[0] == 'B' || s[0] == 'b' || s[0] == '1') return PLEXOR_SLOT_B;
     return -1;
 }
 
@@ -71,17 +71,17 @@ static int detect_running_slot(const char *disk_dev, uint8_t *out_slot)
     if (fd < 0) return -1;
 
     uint64_t meta_off = 0;
-    qguard_meta_pair_t pair;
-    int rc = qguard_meta_io_resolve(fd, &meta_off);
+    plexor_meta_pair_t pair;
+    int rc = plexor_meta_io_resolve(fd, &meta_off);
     if (rc == 0) {
-        rc = qguard_meta_io_read(fd, meta_off, &pair);
+        rc = plexor_meta_io_read(fd, meta_off, &pair);
     }
     close(fd);
     if (rc != 0 || pair.active_copy < 0) {
         errno = EBADMSG;
         return -1;
     }
-    *out_slot = qguard_meta_booted_slot(&pair.current);
+    *out_slot = plexor_meta_booted_slot(&pair.current);
     return 0;
 }
 
@@ -268,25 +268,25 @@ static int http_body_read(void *vctx, void *buf, size_t len)
     return 0;
 }
 
-static void map_ota_error_to_http(qguard_ota_err_t err, int *code, const char **reason)
+static void map_ota_error_to_http(plexor_ota_err_t err, int *code, const char **reason)
 {
     switch (err) {
-    case QGUARD_OTA_ERR_BAD_HEADER:    *code = 400; *reason = "Bad Request";           return;
-    case QGUARD_OTA_ERR_BAD_SIGNATURE: *code = 403; *reason = "Forbidden";             return;
-    case QGUARD_OTA_ERR_DOWNGRADE:     *code = 409; *reason = "Conflict";              return;
-    case QGUARD_OTA_ERR_BUSY:          *code = 409; *reason = "Conflict";              return;
-    case QGUARD_OTA_ERR_BAD_HASH:      *code = 422; *reason = "Unprocessable Entity";  return;
+    case PLEXOR_OTA_ERR_BAD_HEADER:    *code = 400; *reason = "Bad Request";           return;
+    case PLEXOR_OTA_ERR_BAD_SIGNATURE: *code = 403; *reason = "Forbidden";             return;
+    case PLEXOR_OTA_ERR_DOWNGRADE:     *code = 409; *reason = "Conflict";              return;
+    case PLEXOR_OTA_ERR_BUSY:          *code = 409; *reason = "Conflict";              return;
+    case PLEXOR_OTA_ERR_BAD_HASH:      *code = 422; *reason = "Unprocessable Entity";  return;
     default:                           *code = 500; *reason = "Internal Server Error"; return;
     }
 }
 
-static int handle_client(int cfd, qguard_ota_ctx_t *ota_ctx)
+static int handle_client(int cfd, plexor_ota_ctx_t *ota_ctx)
 {
-    struct timeval tv = { .tv_sec = QGUARDD_HDR_TIMEOUT_SEC, .tv_usec = 0 };
+    struct timeval tv = { .tv_sec = PLEXORD_HDR_TIMEOUT_SEC, .tv_usec = 0 };
     (void)setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     (void)setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
-    char req[QGUARDD_MAX_REQ_HDR];
+    char req[PLEXORD_MAX_REQ_HDR];
     size_t total = 0;
     const char *hdr_end = NULL;
 
@@ -338,8 +338,8 @@ static int handle_client(int cfd, qguard_ota_ctx_t *ota_ctx)
             return 0;
         }
         if (strcmp(path, "/status") == 0) {
-            char body[QGUARDD_MAX_BODY_BUF];
-            int blen = qguard_status_format_json(body, sizeof(body), ota_ctx);
+            char body[PLEXORD_MAX_BODY_BUF];
+            int blen = plexor_status_format_json(body, sizeof(body), ota_ctx);
             if (blen < 0) {
                 static const char err[] = "{\"error\":\"status_read_failed\"}\n";
                 send_http_json(cfd, 500, "Internal Server Error", err, sizeof(err) - 1u);
@@ -375,7 +375,7 @@ static int handle_client(int cfd, qguard_ota_ctx_t *ota_ctx)
             }
 
             /* Increase socket timeout for multi-megabyte streaming flash */
-            struct timeval ota_tv = { .tv_sec = QGUARDD_OTA_TIMEOUT_SEC, .tv_usec = 0 };
+            struct timeval ota_tv = { .tv_sec = PLEXORD_OTA_TIMEOUT_SEC, .tv_usec = 0 };
             (void)setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &ota_tv, sizeof(ota_tv));
             (void)setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &ota_tv, sizeof(ota_tv));
 
@@ -386,11 +386,11 @@ static int handle_client(int cfd, qguard_ota_ctx_t *ota_ctx)
                 .prefetched_pos = 0,
             };
 
-            qguard_ota_result_t res;
-            qguard_ota_err_t err = qguard_ota_install_stream(
+            plexor_ota_result_t res;
+            plexor_ota_err_t err = plexor_ota_install_stream(
                 ota_ctx, content_len, http_body_read, &stream, &res);
 
-            if (err != QGUARD_OTA_OK) {
+            if (err != PLEXOR_OTA_OK) {
                 int code = 500;
                 const char *reason = "Internal Server Error";
                 map_ota_error_to_http(err, &code, &reason);
@@ -409,7 +409,7 @@ static int handle_client(int cfd, qguard_ota_ctx_t *ota_ctx)
             int n = snprintf(body, sizeof(body),
                 "{\"ok\":true,\"staged_slot\":\"%c\",\"version\":\"%s\","
                 "\"epoch\":%u,\"seq\":%llu,\"copy\":%d,\"rebooting\":%s}\n",
-                qguard_slot_char(res.staged_slot),
+                plexor_slot_char(res.staged_slot),
                 res.version,
                 (unsigned)res.epoch,
                 (unsigned long long)res.seq,
@@ -435,7 +435,7 @@ static void *http_worker_main(void *arg)
 {
     http_worker_arg_t *w = (http_worker_arg_t *)arg;
     int cfd = w->cfd;
-    qguard_ota_ctx_t *ota_ctx = w->ota_ctx;
+    plexor_ota_ctx_t *ota_ctx = w->ota_ctx;
     free(w);
 
     int want_reboot = handle_client(cfd, ota_ctx);
@@ -445,7 +445,7 @@ static void *http_worker_main(void *arg)
     if (want_reboot) {
         /* Brief pause so HTTP 200 FIN flushes over VirtIO before reset */
         usleep(150000);
-        qguard_ota_reboot_now();
+        plexor_ota_reboot_now();
     }
     return NULL;
 }
@@ -514,10 +514,10 @@ static int daemonize_after_listen(void)
 
 int main(int argc, char **argv)
 {
-    uint16_t port = (uint16_t)QGUARDD_DEFAULT_PORT;
+    uint16_t port = (uint16_t)PLEXORD_DEFAULT_PORT;
     const char *disk_dev = "/dev/hd0";
     const char *slot_release = "/system/etc/slot-release";
-    const char *pubkey_path = "/system/etc/qguard_pub.pem";
+    const char *pubkey_path = "/system/etc/plexor_pub.pem";
     int slot_override = -1;
     int background = 0;
 
@@ -530,7 +530,7 @@ int main(int argc, char **argv)
         case 'p': {
             long p = strtol(optarg, NULL, 10);
             if (p <= 0 || p > 65535) {
-                fprintf(stderr, "[qguardd] Invalid port: %s\n", optarg);
+                fprintf(stderr, "[plexord] Invalid port: %s\n", optarg);
                 return 1;
             }
             port = (uint16_t)p;
@@ -548,7 +548,7 @@ int main(int argc, char **argv)
         case 's':
             slot_override = parse_slot_arg(optarg);
             if (slot_override < 0) {
-                fprintf(stderr, "[qguardd] Invalid slot: %s (expected A or B)\n", optarg);
+                fprintf(stderr, "[plexord] Invalid slot: %s (expected A or B)\n", optarg);
                 return 1;
             }
             break;
@@ -560,11 +560,11 @@ int main(int argc, char **argv)
         }
     }
 
-    uint8_t running_slot = QGUARD_SLOT_A;
+    uint8_t running_slot = PLEXOR_SLOT_A;
     if (slot_override >= 0) {
         running_slot = (uint8_t)slot_override;
     } else if (detect_running_slot(disk_dev, &running_slot) != 0) {
-        fprintf(stderr, "[qguardd] Failed to determine booted slot from %s: %s\n",
+        fprintf(stderr, "[plexord] Failed to determine booted slot from %s: %s\n",
                 disk_dev, strerror(errno));
         return 1;
     }
@@ -578,8 +578,8 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    printf("[qguardd] Listening on 0.0.0.0:%u (slot=%c, disk=%s, pubkey=%s)\n",
-           (unsigned)port, qguard_slot_char(running_slot), disk_dev, pubkey_path);
+    printf("[plexord] Listening on 0.0.0.0:%u (slot=%c, disk=%s, pubkey=%s)\n",
+           (unsigned)port, plexor_slot_char(running_slot), disk_dev, pubkey_path);
     fflush(stdout);
 
     /* Fork BEFORE attaching /dev/ota nodes and spawning threads */
@@ -588,15 +588,15 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    qguard_ota_ctx_t ota_ctx;
-    if (qguard_ota_ctx_init(&ota_ctx, running_slot, disk_dev, slot_release, pubkey_path) != 0) {
+    plexor_ota_ctx_t ota_ctx;
+    if (plexor_ota_ctx_init(&ota_ctx, running_slot, disk_dev, slot_release, pubkey_path) != 0) {
         close(lfd);
         return 1;
     }
 
-    qguard_resmgr_t *rm = NULL;
-    if (qguard_resmgr_start(&ota_ctx, &rm) != 0) {
-        qguard_ota_ctx_destroy(&ota_ctx);
+    plexor_resmgr_t *rm = NULL;
+    if (plexor_resmgr_start(&ota_ctx, &rm) != 0) {
+        plexor_ota_ctx_destroy(&ota_ctx);
         close(lfd);
         return 1;
     }
@@ -607,7 +607,7 @@ int main(int argc, char **argv)
             if (errno == EINTR) continue;
             break;
         }
-        if (atomic_load(&g_active_workers) >= QGUARDD_MAX_WORKERS) {
+        if (atomic_load(&g_active_workers) >= PLEXORD_MAX_WORKERS) {
             static const char busy[] = "{\"error\":\"too_many_connections\"}\n";
             send_http_json(cfd, 503, "Service Unavailable", busy, sizeof(busy) - 1u);
             close(cfd);
@@ -634,8 +634,8 @@ int main(int argc, char **argv)
         pthread_attr_destroy(&attr);
     }
 
-    qguard_resmgr_stop(rm);
-    qguard_ota_ctx_destroy(&ota_ctx);
+    plexor_resmgr_stop(rm);
+    plexor_ota_ctx_destroy(&ota_ctx);
     close(lfd);
     return 0;
 }

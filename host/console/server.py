@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-QGuard Mission Control Backend Server (stdlib Python 3)
+Plexor Mission Control Backend Server (stdlib Python 3)
 
 Serves the compiled SolidJS Mission Control UI (build/console-dist/) and manages
 a live QEMU Q35 + OVMF + Intel i6300esb + VirtIO QNX 8.0 target VM over zero-root
@@ -34,8 +34,8 @@ from urllib.parse import parse_qs, urlparse
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BUILD = os.path.join(ROOT, "build")
 DIST_DIR = os.path.join(BUILD, "console-dist")
-META_TOOL = os.path.join(BUILD, "qguard-meta")
-BASE_DISK = os.path.join(BUILD, "qguard-disk-ota.img")
+META_TOOL = os.path.join(BUILD, "plexor-meta")
+BASE_DISK = os.path.join(BUILD, "plexor-disk-ota.img")
 WORK_DISK = os.path.join(BUILD, "console-work.img")
 WORK_VARS = WORK_DISK + ".ovmf_vars.fd"
 
@@ -47,43 +47,43 @@ ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07|[PX^_].*?\x1b\\
 WDT_ARM_RE = re.compile(r"Armed i6300esb hardware watchdog \((\d+)s\)")
 BOOT_SLOT_RE = re.compile(r"STATE=(TRIAL|CONFIRMED|ROLLBACK) -> booting Slot ([AB])")
 ROLLBACK_SLOT_RE = re.compile(r"AUTOMATIC ROLLBACK TO SLOT ([AB])")
-VERIFY_CHECK_RE = re.compile(r"\[qguard-verify\] CHECK (.+?): (PASS|FAIL)")
-BOOT_VER_RE = re.compile(r"\[QNX-QGUARD\] Booting QNX Neutrino 8\.0 \(([^)]+)\)")
+VERIFY_CHECK_RE = re.compile(r"\[plexor-verify\] CHECK (.+?): (PASS|FAIL)")
+BOOT_VER_RE = re.compile(r"\[QNX-PLEXOR\] Booting QNX Neutrino 8\.0 \(([^)]+)\)")
 
 BUNDLE_SPECS = [
     {
         "id": "v2.0.0",
-        "filename": "update-v2.0.0.qgb",
+        "filename": "update-v2.0.0.pxb",
         "label": "QNX Candidate Release",
         "description": "Full-OS signed IFS + ROOT upgrade (v2.0.0). Advances monotonic floor to epoch 2 on commit.",
         "category": "release",
     },
     {
         "id": "v3.0.0",
-        "filename": "update-v3.0.0.qgb",
+        "filename": "update-v3.0.0.pxb",
         "label": "QNX Roundtrip Release",
         "description": "Full-OS signed IFS + ROOT upgrade (v3.0.0) proving bidirectional B -> A symmetry and epoch 3 escalation.",
         "category": "release",
     },
     {
         "id": "v1-downgrade",
-        "filename": "update-v1-downgrade.qgb",
+        "filename": "update-v1-downgrade.pxb",
         "label": "QNX Baseline / Downgrade Test",
         "description": "Validly Ed25519-signed epoch 1 image. Rejected with HTTP 409 once min_epoch advances to 2+.",
         "category": "release",
     },
     {
         "id": "v2-hang",
-        "filename": "update-v2-hang.qgb",
+        "filename": "update-v2-hang.pxb",
         "label": "Signed Hanging Kernel",
         "description": "Validly signed QNX IFS that freezes in early boot so i6300esb forces hardware reset & rollback.",
         "category": "fault",
     },
     {
         "id": "v2-badcheck",
-        "filename": "update-v2-badcheck.qgb",
+        "filename": "update-v2-badcheck.pxb",
         "label": "Failing checks.d Verification Hook",
-        "description": "Full bootable QNX OS whose 50-app-selftest hook fails, causing qguard-verify to veto commit.",
+        "description": "Full bootable QNX OS whose 50-app-selftest hook fails, causing plexor-verify to veto commit.",
         "category": "fault",
     },
 ]
@@ -122,9 +122,9 @@ def classify_serial_line(text: str) -> str:
         or "SIGKILL" in upper
     ):
         return "fault"
-    if "[QGUARD-UEFI]" in text:
+    if "[PLEXOR-UEFI]" in text:
         return "uefi"
-    if "[qguard-verify]" in text or "[qguardd]" in text or "[qguard-wdt]" in text:
+    if "[plexor-verify]" in text or "[plexord]" in text or "[plexor-wdt]" in text:
         return "verify"
     if "[QNX-" in text:
         return "qnx"
@@ -141,7 +141,7 @@ def parse_bundle_header(path: str) -> dict[str, Any] | None:
         if len(raw) != 256:
             return None
         magic, fmt_ver, _flags, epoch, wdt_sec, tries = struct.unpack_from("<IHHIIB", raw, 0)
-        if magic != 0x42444751 or fmt_ver != 1:
+        if magic != 0x42584C50 or fmt_ver != 1:
             return None
         version = raw[20:52].split(b"\x00", 1)[0].decode("ascii", errors="replace")
         ifs_size, root_size = struct.unpack_from("<II", raw, 52)
@@ -516,7 +516,7 @@ class MissionControlController:
         return {
             "ok": True,
             "message": (
-                f"Instant SIGKILL executed ({reason}). Raw GPT QGUARD_META intact: "
+                f"Instant SIGKILL executed ({reason}). Raw GPT PLEXOR_META intact: "
                 f"active=Slot {active_slot}, state={state_name}, seq={seq}. Click Boot VM to recover."
             ),
         }
@@ -609,7 +609,7 @@ class MissionControlController:
     ) -> dict[str, Any]:
         with self._lock:
             if self._vm_state != "running" or self._vm_port is None or not self._agent_reachable:
-                return {"ok": False, "error": "Target QNX qguardd is not reachable yet"}
+                return {"ok": False, "error": "Target QNX plexord is not reachable yet"}
             if self._transfer["active"] or self._ota_pushing:
                 return {"ok": False, "error": "An OTA transfer is already in progress"}
 
@@ -619,7 +619,7 @@ class MissionControlController:
 
             if raw_bytes is not None:
                 data = bytearray(raw_bytes)
-                label = custom_name or "custom.qgb"
+                label = custom_name or "custom.pxb"
                 resolved_id = "custom"
             else:
                 spec = next((s for s in BUNDLE_SPECS if s["id"] == bundle_id), None)
@@ -652,7 +652,7 @@ class MissionControlController:
             hdr_version = ""
             if len(data) >= 256:
                 magic, fmt_ver = struct.unpack_from("<IH", data, 0)
-                if magic == 0x42444751 and fmt_ver == 1:
+                if magic == 0x42584C50 and fmt_ver == 1:
                     hdr_version = bytes(data[20:52]).split(b"\x00", 1)[0].decode("ascii", errors="replace")
                     ifs_size, root_size = struct.unpack_from("<II", data, 52)
 
@@ -743,7 +743,7 @@ class MissionControlController:
                 with self._lock:
                     self._transfer["bytes_sent"] = sent
 
-            # Wait until QNX qguardd confirms sectors are actively written to raw partitions
+            # Wait until QNX plexord confirms sectors are actively written to raw partitions
             target_confirm = max(1024 * 1024, cut_bytes - (768 * 1024))
             observed = 0
             phase = "flashing"
@@ -844,7 +844,7 @@ class MissionControlController:
                     with self._lock:
                         self._transfer["bytes_sent"] = off
             except (BrokenPipeError, ConnectionResetError):
-                # Expected when qguardd rejects early (403/409) after reading 256-byte header
+                # Expected when plexord rejects early (403/409) after reading 256-byte header
                 pass
 
             resp = conn.getresponse()
@@ -956,7 +956,7 @@ class MissionControlController:
                 return False
             bp = self._boot_pipeline
 
-            if "[QGUARD-UEFI] QNX 8.0 A/B Boot Switcher" in text:
+            if "[PLEXOR-UEFI] QNX 8.0 A/B Boot Switcher" in text:
                 prev_slot = bp["booting_slot"] if bp["stage"] == "ovmf" else None
                 prev_mode = bp["boot_mode"] if bp["stage"] == "ovmf" else None
                 self._reboot_epoch += 1
@@ -983,7 +983,7 @@ class MissionControlController:
                 changed = True
 
             if (
-                "QGUARD_META partition found" in text
+                "PLEXOR_META partition found" in text
                 and self._last_boot_reason == "power_cut_recovery"
                 and not self._meta_recovery_logged
             ):
@@ -1033,7 +1033,7 @@ class MissionControlController:
                 )
                 changed = True
 
-            if "[QNX-QGUARD] Booting QNX Neutrino 8.0" in text:
+            if "[QNX-PLEXOR] Booting QNX Neutrino 8.0" in text:
                 m_ver = BOOT_VER_RE.search(text)
                 ver_txt = format_short_ver(m_ver.group(1)) if m_ver else ""
                 slot_hint = bp["booting_slot"] or (self._disk_meta or {}).get("active_slot", "A")
@@ -1056,13 +1056,13 @@ class MissionControlController:
                         "Frozen in early boot · no recovery possible, awaiting hardware watchdog reset",
                     )
                 changed = True
-            elif "[qguardd] Listening on" in text:
+            elif "[plexord] Listening on" in text:
                 self._awaiting_uefi_banner = False
                 if not bp["rollback_triggered"] and bp["stage"] != "hang_or_fail":
                     bp["stage"] = "network"
                 self._poll_wake.set()
                 changed = True
-            elif "[qguard-verify] Starting one-shot boot verification" in text:
+            elif "[plexor-verify] Starting one-shot boot verification" in text:
                 bp["stage"] = "verify"
                 bp["checks"] = []
                 self._self_test_event_id = None
@@ -1073,7 +1073,7 @@ class MissionControlController:
                         "Running boot health checks on the new OS",
                     )
                 changed = True
-            elif "[qguard-verify] CHECK " in text:
+            elif "[plexor-verify] CHECK " in text:
                 m_chk = VERIFY_CHECK_RE.search(text)
                 if m_chk:
                     chk_name = m_chk.group(1).strip()
@@ -1096,7 +1096,7 @@ class MissionControlController:
                             f"Check '{chk_name}' failed · OS booted, app is unhealthy",
                         )
                     changed = True
-            elif "[qguard-verify] VERIFICATION FAILED" in text:
+            elif "[plexor-verify] VERIFICATION FAILED" in text:
                 bp["stage"] = "hang_or_fail"
                 self._record_event(
                     "error",
@@ -1104,7 +1104,7 @@ class MissionControlController:
                     "Update stays unconfirmed · hardware watchdog stays armed",
                 )
                 changed = True
-            elif "[qguard-verify] ALL CHECKS PASSED" in text:
+            elif "[plexor-verify] ALL CHECKS PASSED" in text:
                 bp["stage"] = "committed"
                 bp["wdt_armed"] = False
                 if "COMMITTED Slot" in text:
@@ -1207,7 +1207,7 @@ class MissionControlController:
                         with self._lock:
                             if self._proc is proc and self._reboot_epoch == req_epoch:
                                 meta_state = str(st.get("meta", {}).get("state", "UNKNOWN"))
-                                # During TRIAL boot, keep vm_state="booting" until qguard-verify commits
+                                # During TRIAL boot, keep vm_state="booting" until plexor-verify commits
                                 # so the UI never flashes "Online" mid-verification or before a self-test fails.
                                 if self._vm_state == "booting" and meta_state == "TRIAL":
                                     self._disk_meta = st.get("meta", self._disk_meta)
@@ -1467,7 +1467,7 @@ def make_handler(ctrl: MissionControlController) -> type[BaseHTTPRequestHandler]
                 if parsed.path == "/api/ota/upload":
                     qs = parse_qs(parsed.query)
                     reboot = qs.get("reboot", ["1"])[0] == "1"
-                    name = qs.get("name", ["upload.qgb"])[0]
+                    name = qs.get("name", ["upload.pxb"])[0]
                     clen = int(self.headers.get("Content-Length", "0"))
                     if clen <= 0 or clen > 50 * 1024 * 1024:
                         self._send_json(400, {"ok": False, "error": "Invalid upload size (max 50 MiB)"})
@@ -1484,10 +1484,10 @@ def make_handler(ctrl: MissionControlController) -> type[BaseHTTPRequestHandler]
 
 
 def main() -> int:
-    if os.environ.get("QGUARD_IN_DOCKER") != "1":
-        sys.exit("ERROR: host/console/server.py must run inside the QGuard Docker container (use 'make console').")
+    if os.environ.get("PLEXOR_IN_DOCKER") != "1":
+        sys.exit("ERROR: host/console/server.py must run inside the Plexor Docker container (use 'make console').")
 
-    ap = argparse.ArgumentParser(description="QGuard Mission Control Server")
+    ap = argparse.ArgumentParser(description="Plexor Mission Control Server")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=3000)
     ap.add_argument("--no-autostart", action="store_true", help="Do not auto-boot QEMU on server start")
@@ -1508,7 +1508,7 @@ def main() -> int:
 
     server = ThreadingHTTPServer((args.host, args.port), make_handler(ctrl))
     server.daemon_threads = True
-    print(f"[qguard-console] Mission Control live at http://localhost:{args.port}/ (Ctrl-C to stop)", flush=True)
+    print(f"[plexor-console] Mission Control live at http://localhost:{args.port}/ (Ctrl-C to stop)", flush=True)
     try:
         server.serve_forever()
     finally:

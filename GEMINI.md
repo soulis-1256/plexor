@@ -1,4 +1,4 @@
-# GEMINI.md — Engineering Rules & Working Agreements for QGuard
+# GEMINI.md — Engineering Rules & Working Agreements for Plexor
 
 Read [SPEC.md](SPEC.md) and [ROADMAP.md](ROADMAP.md) before modifying code. Every agent contributing to this repository must follow these principles without exception.
 
@@ -11,7 +11,7 @@ Read [SPEC.md](SPEC.md) and [ROADMAP.md](ROADMAP.md) before modifying code. Ever
 - Every change must conform to [SPEC.md](SPEC.md). If an architectural decision changes, update [SPEC.md](SPEC.md) in the same commit so code and spec never drift apart.
 - Keep [SPEC.md](SPEC.md) and [README.md](README.md) timeless and clean — never mix milestone status, TODOs, or progress logs into them; milestone tracking lives exclusively in [ROADMAP.md](ROADMAP.md).
 - **Strict compilation:** `-std=c11` (host/UEFI) or `-std=gnu11` (QNX) with `-Wall -Wextra -Werror`. Zero warnings, zero dead code, zero unused structs or fallbacks.
-- **Modular & maintainable:** Keep hardware-specific drivers behind clean HAL interfaces (`include/qguard_wdt_hal.h`), share common logic (`qnx/libmeta/`) instead of copy-pasting across host and target tools, and write concise comments explaining *invariants and why*, not obvious syntax.
+- **Modular & maintainable:** Keep hardware-specific drivers behind clean HAL interfaces (`include/plexor_wdt_hal.h`), share common logic (`qnx/libmeta/`) instead of copy-pasting across host and target tools, and write concise comments explaining *invariants and why*, not obvious syntax.
 - **Explicit failure handling:** Check every I/O, allocation, PCI, crypto, and syscall return value. Always fail closed on corrupt CRCs, unknown slots, or invalid headers.
 
 ## 3. Terminology & Claims Discipline

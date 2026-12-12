@@ -3,7 +3,7 @@
 # Editing host/console/src/* hot-reloads in milliseconds without restarting QEMU.
 set -euo pipefail
 
-if [ "${QGUARD_IN_DOCKER:-0}" != "1" ]; then
+if [ "${PLEXOR_IN_DOCKER:-0}" != "1" ]; then
     echo "ERROR: host/console/dev.sh must run inside Docker (use 'make console-dev')." >&2
     exit 1
 fi
@@ -46,10 +46,10 @@ trap cleanup EXIT
 python3 host/console/server.py --host 0.0.0.0 --port "$CONSOLE_PORT" &
 SRV_PID=$!
 
-echo "[qguard-console-dev] SolidJS HMR live at http://localhost:${VITE_PORT}/ (API/QEMU on :${CONSOLE_PORT}, Ctrl+C to stop)"
+echo "[plexor-console-dev] SolidJS HMR live at http://localhost:${VITE_PORT}/ (API/QEMU on :${CONSOLE_PORT}, Ctrl+C to stop)"
 (
     cd host/console
-    exec ./node_modules/.bin/vite --host 0.0.0.0 --port "$VITE_PORT"
+    exec bun --bun ./node_modules/.bin/vite --host 0.0.0.0 --port "$VITE_PORT"
 ) &
 VITE_PID=$!
 

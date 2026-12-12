@@ -1,7 +1,7 @@
 # Unified Slot-Agnostic QNX 8.0 x86_64 UEFI IFS Template (v@VERSION@)
 #
 # Identical binary image runs cleanly from either IFS_A or IFS_B:
-# slot-init.sh queries QGUARD_META (`qguard-wdt booted-slot`) to detect which
+# slot-init.sh queries PLEXOR_META (`plexor-wdt booted-slot`) to detect which
 # slot UEFI booted, then resolves ROOT_A/ROOT_B and DATA via GPT Unique GUIDs.
 
 [search=${QNX_TARGET}/x86_64:${QNX_TARGET}/x86_64/boot/sys:build]
@@ -25,7 +25,7 @@
     reopen /dev/ser1
 
     display_msg "========================================================"
-    display_msg "[QNX-QGUARD] Booting QNX Neutrino 8.0 (v@VERSION@)"
+    display_msg "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v@VERSION@)"
     display_msg "========================================================"
 
     pci-server --aspace-enable --config=/proc/boot/pci_server.cfg
@@ -116,5 +116,5 @@ toybox=usr/bin/toybox
 [type=link] dd=toybox
 [type=link] mkdir=toybox
 
-# QGuard target watchdog + GPT/metadata CLI
-qguard-wdt=qguard-wdt
+# Plexor target watchdog + GPT/metadata CLI
+plexor-wdt=plexor-wdt

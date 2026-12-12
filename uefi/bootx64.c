@@ -1,10 +1,10 @@
 /*
- * bootx64.c - QGuard Freestanding UEFI A/B Slot Switcher for QNX 8.0
+ * bootx64.c - Plexor Freestanding UEFI A/B Slot Switcher for QNX 8.0
  *
  * Responsibilities:
  *   1. Locate Intel 6300ESB PCI hardware watchdog (8086:25AB) and check/clear
  *      whether the previous boot ended via hardware watchdog reset.
- *   2. Locate raw GPT partition QGUARD_META by unique partition GUID.
+ *   2. Locate raw GPT partition PLEXOR_META by unique partition GUID.
  *   3. Read dual ping-pong metadata blocks (Copy 0 @ LBA 0, Copy 1 @ LBA 8),
  *      validating magic, version, bounds, and IEEE CRC32.
  *   4. Execute A/B state transition (trial decrement or automatic rollback),
@@ -15,7 +15,7 @@
  */
 
 #include "efi_min.h"
-#include "qguard_meta.h"
+#include "plexor_meta.h"
 
 /* Freestanding memory helpers (clang may emit calls to memcpy/memset) */
 void *memset(void *dst, int c, size_t n)
@@ -194,7 +194,7 @@ static int i6300esb_arm(EFI_PCI_IO_PROTOCOL *pci, uint32_t timeout_sec)
 {
     if (!pci) return -1;
 
-    uint32_t preload = qguard_i6300esb_preload_for_sec(timeout_sec);
+    uint32_t preload = plexor_i6300esb_preload_for_sec(timeout_sec);
 
     /* Ensure disabled first so 0 -> 1 transition cleanly starts stage 1 */
     UINT8 lock_dis = 0x00;
@@ -290,33 +290,33 @@ static EFI_BLOCK_IO_PROTOCOL *find_gpt_partition_by_guid(
     return found;
 }
 
-/* ---------- Ping-Pong QGUARD_META Block I/O ---------- */
+/* ---------- Ping-Pong PLEXOR_META Block I/O ---------- */
 
-static EFI_STATUS meta_read_copy(EFI_BLOCK_IO_PROTOCOL *bio, int copy_idx, qguard_meta_t *out, uint8_t *io_buf)
+static EFI_STATUS meta_read_copy(EFI_BLOCK_IO_PROTOCOL *bio, int copy_idx, plexor_meta_t *out, uint8_t *io_buf)
 {
     UINT32 bs_bytes = bio->Media->BlockSize;
-    if (bs_bytes == 0 || (QGUARD_META_BLOCK_SIZE % bs_bytes) != 0) {
+    if (bs_bytes == 0 || (PLEXOR_META_BLOCK_SIZE % bs_bytes) != 0) {
         return EFI_UNSUPPORTED;
     }
-    EFI_LBA lba = (copy_idx == 0) ? (QGUARD_META_COPY0_OFFSET / bs_bytes)
-                                  : (QGUARD_META_COPY1_OFFSET / bs_bytes);
-    EFI_STATUS st = bio->ReadBlocks(bio, bio->Media->MediaId, lba, QGUARD_META_BLOCK_SIZE, io_buf);
+    EFI_LBA lba = (copy_idx == 0) ? (PLEXOR_META_COPY0_OFFSET / bs_bytes)
+                                  : (PLEXOR_META_COPY1_OFFSET / bs_bytes);
+    EFI_STATUS st = bio->ReadBlocks(bio, bio->Media->MediaId, lba, PLEXOR_META_BLOCK_SIZE, io_buf);
     if (EFI_ERROR(st)) return st;
-    memcpy(out, io_buf, sizeof(qguard_meta_t));
+    memcpy(out, io_buf, sizeof(plexor_meta_t));
     return EFI_SUCCESS;
 }
 
-static EFI_STATUS meta_write_copy(EFI_BLOCK_IO_PROTOCOL *bio, int copy_idx, const qguard_meta_t *in, uint8_t *io_buf)
+static EFI_STATUS meta_write_copy(EFI_BLOCK_IO_PROTOCOL *bio, int copy_idx, const plexor_meta_t *in, uint8_t *io_buf)
 {
     UINT32 bs_bytes = bio->Media->BlockSize;
-    if (bs_bytes == 0 || (QGUARD_META_BLOCK_SIZE % bs_bytes) != 0) {
+    if (bs_bytes == 0 || (PLEXOR_META_BLOCK_SIZE % bs_bytes) != 0) {
         return EFI_UNSUPPORTED;
     }
-    EFI_LBA lba = (copy_idx == 0) ? (QGUARD_META_COPY0_OFFSET / bs_bytes)
-                                  : (QGUARD_META_COPY1_OFFSET / bs_bytes);
-    memset(io_buf, 0, QGUARD_META_BLOCK_SIZE);
-    memcpy(io_buf, in, sizeof(qguard_meta_t));
-    EFI_STATUS st = bio->WriteBlocks(bio, bio->Media->MediaId, lba, QGUARD_META_BLOCK_SIZE, io_buf);
+    EFI_LBA lba = (copy_idx == 0) ? (PLEXOR_META_COPY0_OFFSET / bs_bytes)
+                                  : (PLEXOR_META_COPY1_OFFSET / bs_bytes);
+    memset(io_buf, 0, PLEXOR_META_BLOCK_SIZE);
+    memcpy(io_buf, in, sizeof(plexor_meta_t));
+    EFI_STATUS st = bio->WriteBlocks(bio, bio->Media->MediaId, lba, PLEXOR_META_BLOCK_SIZE, io_buf);
     if (EFI_ERROR(st)) return st;
     if (bio->FlushBlocks) {
         bio->FlushBlocks(bio);
@@ -417,20 +417,20 @@ static EFI_STATUS load_raw_ifs_partition(
     int pe_ok = inspect_pe32p_header(hdr_buf, &pe);
     bs->FreePool(hdr_buf);
     if (pe_ok != 0) {
-        puts_ascii("[QGUARD-UEFI] ERROR: Raw IFS partition does not contain a valid PE32+ x86_64 image!\n");
+        puts_ascii("[PLEXOR-UEFI] ERROR: Raw IFS partition does not contain a valid PE32+ x86_64 image!\n");
         return EFI_LOAD_ERROR;
     }
 
     uint64_t img_size = pe.raw_file_end;
     if (expected_size != 0u) {
         if (expected_size < pe.raw_file_end || (uint64_t)expected_size > part_bytes) {
-            puts_ascii("[QGUARD-UEFI] ERROR: Recorded IFS size does not match PE32+ header bounds!\n");
+            puts_ascii("[PLEXOR-UEFI] ERROR: Recorded IFS size does not match PE32+ header bounds!\n");
             return EFI_LOAD_ERROR;
         }
         img_size = expected_size;
     }
     if (img_size < 4096u || img_size > part_bytes) {
-        puts_ascii("[QGUARD-UEFI] ERROR: Raw IFS size exceeds partition bounds!\n");
+        puts_ascii("[PLEXOR-UEFI] ERROR: Raw IFS size exceeds partition bounds!\n");
         return EFI_LOAD_ERROR;
     }
 
@@ -453,7 +453,7 @@ static EFI_STATUS load_raw_ifs_partition(
         if (EFI_ERROR(st) ||
             ranges_overlap(alt, (uint64_t)pages * EFI_PAGE_SIZE, pe.image_base, pe.size_of_image)) {
             if (!EFI_ERROR(st)) bs->FreePages(alt, pages);
-            puts_ascii("[QGUARD-UEFI] ERROR: Staging buffer collided with fixed QNX ImageBase!\n");
+            puts_ascii("[PLEXOR-UEFI] ERROR: Staging buffer collided with fixed QNX ImageBase!\n");
             return EFI_OUT_OF_RESOURCES;
         }
         phys = alt;
@@ -475,7 +475,7 @@ static EFI_STATUS load_raw_ifs_partition(
         done += chunk;
     }
 
-    puts_ascii("[QGUARD-UEFI] Loaded raw IFS PE32+ size=");
+    puts_ascii("[PLEXOR-UEFI] Loaded raw IFS PE32+ size=");
     put_u64(img_size);
     puts_ascii(" ImageBase=");
     put_hex64(pe.image_base);
@@ -492,7 +492,7 @@ static EFI_STATUS load_raw_ifs_partition(
 static void halt_for_watchdog_if_armed(EFI_BOOT_SERVICES *bs, int arm_watchdog)
 {
     if (arm_watchdog) {
-        puts_ascii("[QGUARD-UEFI] Halting for hardware watchdog reset -> automatic rollback...\n");
+        puts_ascii("[PLEXOR-UEFI] Halting for hardware watchdog reset -> automatic rollback...\n");
         for (;;) {
             bs->Stall(500000);
         }
@@ -507,7 +507,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     gConOut = SystemTable->ConOut;
 
     puts_ascii("\n========================================================\n");
-    puts_ascii("[QGUARD-UEFI] QNX 8.0 A/B Boot Switcher v0.2 (Raw IFS)\n");
+    puts_ascii("[PLEXOR-UEFI] QNX 8.0 A/B Boot Switcher v0.2 (Raw IFS)\n");
     puts_ascii("========================================================\n");
 
     /* 1. Locate Intel 6300ESB PCI hardware watchdog */
@@ -515,27 +515,27 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     int prev_wdt_reset = 0;
     if (wdt_pci) {
         prev_wdt_reset = i6300esb_check_and_clear_prev_reset(wdt_pci);
-        puts_ascii("[QGUARD-UEFI] i6300esb PCI watchdog detected (8086:25AB)");
+        puts_ascii("[PLEXOR-UEFI] i6300esb PCI watchdog detected (8086:25AB)");
         if (prev_wdt_reset) {
             puts_ascii(" [PREVIOUS BOOT TRIGGERED WDT RESET!]");
         }
         puts_ascii("\n");
     } else {
-        puts_ascii("[QGUARD-UEFI] WARNING: i6300esb PCI watchdog not found!\n");
+        puts_ascii("[PLEXOR-UEFI] WARNING: i6300esb PCI watchdog not found!\n");
     }
 
     /* 2. Allocate 4 KiB scratch buffer for ping-pong Block I/O */
     uint8_t *io_buf = NULL;
-    if (EFI_ERROR(bs->AllocatePool(EfiLoaderData, QGUARD_META_BLOCK_SIZE, (void **)&io_buf)) || !io_buf) {
-        puts_ascii("[QGUARD-UEFI] FATAL: AllocatePool failed\n");
+    if (EFI_ERROR(bs->AllocatePool(EfiLoaderData, PLEXOR_META_BLOCK_SIZE, (void **)&io_buf)) || !io_buf) {
+        puts_ascii("[PLEXOR-UEFI] FATAL: AllocatePool failed\n");
         return EFI_LOAD_ERROR;
     }
 
-    /* 3. Locate raw GPT QGUARD_META partition & read both ping-pong copies */
-    static const uint8_t meta_guid[16] = QGUARD_META_PART_GUID_BYTES;
+    /* 3. Locate raw GPT PLEXOR_META partition & read both ping-pong copies */
+    static const uint8_t meta_guid[16] = PLEXOR_META_PART_GUID_BYTES;
     EFI_BLOCK_IO_PROTOCOL *meta_bio = find_gpt_partition_by_guid(bs, meta_guid, NULL);
 
-    qguard_meta_t c0, c1, meta;
+    plexor_meta_t c0, c1, meta;
     memset(&c0, 0, sizeof(c0));
     memset(&c1, 0, sizeof(c1));
     memset(&meta, 0, sizeof(meta));
@@ -544,18 +544,18 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     if (meta_bio) {
         meta_read_copy(meta_bio, 0, &c0, io_buf);
         meta_read_copy(meta_bio, 1, &c1, io_buf);
-        active_copy = qguard_meta_select(&c0, &c1);
-        puts_ascii("[QGUARD-UEFI] QGUARD_META partition found (copy0=");
-        puts_ascii(qguard_meta_is_valid(&c0) ? "OK" : "BAD");
+        active_copy = plexor_meta_select(&c0, &c1);
+        puts_ascii("[PLEXOR-UEFI] PLEXOR_META partition found (copy0=");
+        puts_ascii(plexor_meta_is_valid(&c0) ? "OK" : "BAD");
         puts_ascii(" seq=");
         put_u64(c0.seq);
         puts_ascii(", copy1=");
-        puts_ascii(qguard_meta_is_valid(&c1) ? "OK" : "BAD");
+        puts_ascii(plexor_meta_is_valid(&c1) ? "OK" : "BAD");
         puts_ascii(" seq=");
         put_u64(c1.seq);
         puts_ascii(")\n");
     } else {
-        puts_ascii("[QGUARD-UEFI] WARNING: QGUARD_META partition not found; defaulting to Slot A\n");
+        puts_ascii("[PLEXOR-UEFI] WARNING: PLEXOR_META partition not found; defaulting to Slot A\n");
     }
 
     if (active_copy == 0) {
@@ -563,14 +563,14 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     } else if (active_copy == 1) {
         meta = c1;
     } else {
-        meta.magic = QGUARD_META_MAGIC;
-        meta.version = QGUARD_META_VERSION;
+        meta.magic = PLEXOR_META_MAGIC;
+        meta.version = PLEXOR_META_VERSION;
         meta.seq = 0;
-        meta.active_slot = QGUARD_SLOT_A;
-        meta.pending_slot = QGUARD_SLOT_A;
-        meta.state = QGUARD_STATE_CONFIRMED;
+        meta.active_slot = PLEXOR_SLOT_A;
+        meta.pending_slot = PLEXOR_SLOT_A;
+        meta.state = PLEXOR_STATE_CONFIRMED;
         meta.tries_left = 0;
-        meta.wdt_timeout_sec = QGUARD_DEFAULT_WDT_SEC;
+        meta.wdt_timeout_sec = PLEXOR_DEFAULT_WDT_SEC;
     }
 
     /* 4. Execute A/B state transition */
@@ -578,15 +578,15 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     int arm_watchdog = 0;
     int dirty = 0;
 
-    if (meta.state == QGUARD_STATE_TRIAL) {
+    if (meta.state == PLEXOR_STATE_TRIAL) {
         if (meta.tries_left > 0) {
             meta.tries_left--;
-            meta.last_boot_flags = QGUARD_LBF_TRIAL_BOOT | (prev_wdt_reset ? QGUARD_LBF_WDT_RESET_SEEN : 0u);
+            meta.last_boot_flags = PLEXOR_LBF_TRIAL_BOOT | (prev_wdt_reset ? PLEXOR_LBF_WDT_RESET_SEEN : 0u);
             target_slot = meta.pending_slot;
             arm_watchdog = 1;
             dirty = 1;
-            puts_ascii("[QGUARD-UEFI] STATE=TRIAL -> booting Slot ");
-            puts_ascii(target_slot == QGUARD_SLOT_A ? "A" : "B");
+            puts_ascii("[PLEXOR-UEFI] STATE=TRIAL -> booting Slot ");
+            puts_ascii(target_slot == PLEXOR_SLOT_A ? "A" : "B");
             puts_ascii(" (tries_left now=");
             put_u64(meta.tries_left);
             puts_ascii(", wdt=");
@@ -594,26 +594,26 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             puts_ascii("s)\n");
         } else {
             /* All trial attempts exhausted -> automatic rollback to confirmed active_slot */
-            meta.state = QGUARD_STATE_ROLLBACK;
+            meta.state = PLEXOR_STATE_ROLLBACK;
             meta.rollback_count++;
-            meta.last_boot_flags = QGUARD_LBF_ROLLBACK_EVENT | (prev_wdt_reset ? QGUARD_LBF_WDT_RESET_SEEN : 0u);
+            meta.last_boot_flags = PLEXOR_LBF_ROLLBACK_EVENT | (prev_wdt_reset ? PLEXOR_LBF_WDT_RESET_SEEN : 0u);
             target_slot = meta.active_slot;
             dirty = 1;
-            puts_ascii("[QGUARD-UEFI] *** TRIAL EXHAUSTED -> AUTOMATIC ROLLBACK TO SLOT ");
-            puts_ascii(target_slot == QGUARD_SLOT_A ? "A" : "B");
+            puts_ascii("[PLEXOR-UEFI] *** TRIAL EXHAUSTED -> AUTOMATIC ROLLBACK TO SLOT ");
+            puts_ascii(target_slot == PLEXOR_SLOT_A ? "A" : "B");
             puts_ascii(" (rollback_count=");
             put_u64(meta.rollback_count);
             puts_ascii(") ***\n");
         }
     } else {
         target_slot = meta.active_slot;
-        if (meta.flags & QGUARD_FLAG_ALWAYS_WDT) {
+        if (meta.flags & PLEXOR_FLAG_ALWAYS_WDT) {
             arm_watchdog = 1;
         }
-        puts_ascii("[QGUARD-UEFI] STATE=");
-        puts_ascii(meta.state == QGUARD_STATE_CONFIRMED ? "CONFIRMED" : "ROLLBACK");
+        puts_ascii("[PLEXOR-UEFI] STATE=");
+        puts_ascii(meta.state == PLEXOR_STATE_CONFIRMED ? "CONFIRMED" : "ROLLBACK");
         puts_ascii(" -> booting Slot ");
-        puts_ascii(target_slot == QGUARD_SLOT_A ? "A" : "B");
+        puts_ascii(target_slot == PLEXOR_SLOT_A ? "A" : "B");
         puts_ascii(" (seq=");
         put_u64(meta.seq);
         puts_ascii(", rollbacks=");
@@ -626,9 +626,9 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     if (dirty && meta_bio) {
         int write_copy = (last_active_copy == 0) ? 1 : 0;
         meta.seq++;
-        meta.crc32 = qguard_meta_compute_crc(&meta);
+        meta.crc32 = plexor_meta_compute_crc(&meta);
         EFI_STATUS wst = meta_write_copy(meta_bio, write_copy, &meta, io_buf);
-        puts_ascii("[QGUARD-UEFI] Wrote ping-pong copy ");
+        puts_ascii("[PLEXOR-UEFI] Wrote ping-pong copy ");
         put_u64((uint64_t)write_copy);
         puts_ascii(" seq=");
         put_u64(meta.seq);
@@ -641,26 +641,26 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     /* 5. Arm hardware watchdog BEFORE loading/starting QNX on trial boots */
     if (arm_watchdog) {
         if (i6300esb_arm(wdt_pci, meta.wdt_timeout_sec) == 0) {
-            puts_ascii("[QGUARD-UEFI] Armed i6300esb hardware watchdog (");
+            puts_ascii("[PLEXOR-UEFI] Armed i6300esb hardware watchdog (");
             put_u64(meta.wdt_timeout_sec);
             puts_ascii("s) BEFORE QNX chainload\n");
-        } else if (meta.state == QGUARD_STATE_TRIAL) {
+        } else if (meta.state == PLEXOR_STATE_TRIAL) {
             /* Fail closed: never boot an unguarded TRIAL candidate without an armed WDT */
-            puts_ascii("[QGUARD-UEFI] ERROR: Failed to arm i6300esb watchdog -> aborting TRIAL, rolling back!\n");
-            meta.state = QGUARD_STATE_ROLLBACK;
+            puts_ascii("[PLEXOR-UEFI] ERROR: Failed to arm i6300esb watchdog -> aborting TRIAL, rolling back!\n");
+            meta.state = PLEXOR_STATE_ROLLBACK;
             meta.tries_left = 0;
             meta.rollback_count++;
-            meta.last_boot_flags = QGUARD_LBF_ROLLBACK_EVENT;
+            meta.last_boot_flags = PLEXOR_LBF_ROLLBACK_EVENT;
             target_slot = meta.active_slot;
             arm_watchdog = 0;
             if (meta_bio) {
                 int rb_copy = (last_active_copy == 0) ? 1 : 0;
                 meta.seq++;
-                meta.crc32 = qguard_meta_compute_crc(&meta);
+                meta.crc32 = plexor_meta_compute_crc(&meta);
                 (void)meta_write_copy(meta_bio, rb_copy, &meta, io_buf);
             }
         } else {
-            puts_ascii("[QGUARD-UEFI] WARNING: Failed to arm i6300esb watchdog on confirmed boot\n");
+            puts_ascii("[PLEXOR-UEFI] WARNING: Failed to arm i6300esb watchdog on confirmed boot\n");
             arm_watchdog = 0;
         }
     }
@@ -668,19 +668,19 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     bs->FreePool(io_buf);
 
     /* 6. Locate raw GPT partition IFS_A or IFS_B and load QNX UEFI IFS directly */
-    static const uint8_t ifs_a_guid[16] = QGUARD_IFS_A_PART_GUID_BYTES;
-    static const uint8_t ifs_b_guid[16] = QGUARD_IFS_B_PART_GUID_BYTES;
-    const uint8_t *slot_guid = (target_slot == QGUARD_SLOT_A) ? ifs_a_guid : ifs_b_guid;
-    uint32_t expected_ifs_size = (target_slot == QGUARD_SLOT_A) ? meta.slot_a_ifs_size : meta.slot_b_ifs_size;
+    static const uint8_t ifs_a_guid[16] = PLEXOR_IFS_A_PART_GUID_BYTES;
+    static const uint8_t ifs_b_guid[16] = PLEXOR_IFS_B_PART_GUID_BYTES;
+    const uint8_t *slot_guid = (target_slot == PLEXOR_SLOT_A) ? ifs_a_guid : ifs_b_guid;
+    uint32_t expected_ifs_size = (target_slot == PLEXOR_SLOT_A) ? meta.slot_a_ifs_size : meta.slot_b_ifs_size;
 
-    puts_ascii("[QGUARD-UEFI] Chainloading raw GPT partition ");
-    puts_ascii(target_slot == QGUARD_SLOT_A ? "IFS_A" : "IFS_B");
+    puts_ascii("[PLEXOR-UEFI] Chainloading raw GPT partition ");
+    puts_ascii(target_slot == PLEXOR_SLOT_A ? "IFS_A" : "IFS_B");
     puts_ascii("\n");
 
     EFI_DEVICE_PATH_PROTOCOL *ifs_dp = NULL;
     EFI_BLOCK_IO_PROTOCOL *ifs_bio = find_gpt_partition_by_guid(bs, slot_guid, &ifs_dp);
     if (!ifs_bio) {
-        puts_ascii("[QGUARD-UEFI] ERROR: Target raw IFS partition not found!\n");
+        puts_ascii("[PLEXOR-UEFI] ERROR: Target raw IFS partition not found!\n");
         halt_for_watchdog_if_armed(bs, arm_watchdog);
         return EFI_NOT_FOUND;
     }
@@ -690,7 +690,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     UINTN img_size = 0;
     EFI_STATUS st = load_raw_ifs_partition(bs, ifs_bio, expected_ifs_size, &img_phys, &img_pages, &img_size);
     if (EFI_ERROR(st)) {
-        puts_ascii("[QGUARD-UEFI] ERROR: Failed to load raw IFS partition: ");
+        puts_ascii("[PLEXOR-UEFI] ERROR: Failed to load raw IFS partition: ");
         put_hex64(st);
         puts_ascii("\n");
         halt_for_watchdog_if_armed(bs, arm_watchdog);
@@ -701,7 +701,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     st = bs->LoadImage(FALSE, ImageHandle, ifs_dp, (void *)(uintptr_t)img_phys, img_size, &child_handle);
     bs->FreePages(img_phys, img_pages);
     if (EFI_ERROR(st)) {
-        puts_ascii("[QGUARD-UEFI] ERROR: LoadImage(SourceBuffer) failed: ");
+        puts_ascii("[PLEXOR-UEFI] ERROR: LoadImage(SourceBuffer) failed: ");
         put_hex64(st);
         puts_ascii("\n");
         halt_for_watchdog_if_armed(bs, arm_watchdog);
@@ -709,7 +709,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     }
 
     st = bs->StartImage(child_handle, NULL, NULL);
-    puts_ascii("[QGUARD-UEFI] ERROR: StartImage returned unexpectedly: ");
+    puts_ascii("[PLEXOR-UEFI] ERROR: StartImage returned unexpectedly: ");
     put_hex64(st);
     puts_ascii("\n");
     halt_for_watchdog_if_armed(bs, arm_watchdog);

@@ -1,5 +1,7 @@
 .git/
 build/
+demo/
+**/node_modules/
 *.sym
 *.img
 *.vmdk

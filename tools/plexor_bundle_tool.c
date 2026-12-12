@@ -1,13 +1,13 @@
 /*
- * qguard_bundle_tool.c - Host CLI for QGuard Signed Update Bundles (.qgb)
+ * plexor_bundle_tool.c - Host CLI for Plexor Signed Update Bundles (.pxb)
  *
  * Commands:
- *   qguard-bundle keygen <priv.pem> <pub.pem>
- *   qguard-bundle sign --priv <priv.pem> --version <ver> --epoch <N>
+ *   plexor-bundle keygen <priv.pem> <pub.pem>
+ *   plexor-bundle sign --priv <priv.pem> --version <ver> --epoch <N>
  *                      [--tries <T>] [--wdt <sec>] --ifs <ifs.efi>
- *                      [--root <root.img>] --out <bundle.qgb>
- *   qguard-bundle verify --pub <pub.pem> <bundle.qgb>
- *   qguard-bundle inspect <bundle.qgb>
+ *                      [--root <root.img>] --out <bundle.pxb>
+ *   plexor-bundle verify --pub <pub.pem> <bundle.pxb>
+ *   plexor-bundle inspect <bundle.pxb>
  */
 
 #include <errno.h>
@@ -22,7 +22,7 @@
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 
-#include "qguard_bundle.h"
+#include "plexor_bundle.h"
 
 static void format_hex(const uint8_t *in, size_t len, char *out)
 {
@@ -140,12 +140,12 @@ static int hash_stream_bytes(int fd, uint32_t len, uint8_t out_hash[32])
     return 0;
 }
 
-static void print_header(const qguard_bundle_hdr_t *h)
+static void print_header(const plexor_bundle_hdr_t *h)
 {
     char ifs_hex[65], root_hex[65];
     format_hex(h->ifs_sha256, 32, ifs_hex);
     format_hex(h->root_sha256, 32, root_hex);
-    printf("QGuard Bundle (.qgb v%u)\n", (unsigned)h->format_version);
+    printf("Plexor Bundle (.pxb v%u)\n", (unsigned)h->format_version);
     printf("  version    : %s\n", h->version_str);
     printf("  epoch      : %u\n", (unsigned)h->epoch);
     printf("  tries      : %u\n", (unsigned)h->tries);
@@ -162,7 +162,7 @@ static int cmd_keygen(int argc, char **argv)
         fprintf(stderr, "Usage: %s keygen <priv.pem> <pub.pem>\n", argv[0]);
         return 1;
     }
-    if (qguard_bundle_keygen(argv[2], argv[3]) != 0) {
+    if (plexor_bundle_keygen(argv[2], argv[3]) != 0) {
         fprintf(stderr, "keygen failed: %s\n", strerror(errno));
         return 1;
     }
@@ -179,7 +179,7 @@ static int cmd_sign(int argc, char **argv)
     const char *out_path = NULL;
     uint32_t epoch = 0;
     uint32_t wdt_sec = 0;
-    uint8_t tries = QGUARD_DEFAULT_TRIES;
+    uint8_t tries = PLEXOR_DEFAULT_TRIES;
 
     for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "--priv") == 0 && i + 1 < argc) {
@@ -207,26 +207,26 @@ static int cmd_sign(int argc, char **argv)
     if (!priv_path || !version || !ifs_path || !out_path || epoch == 0) {
         fprintf(stderr,
                 "Usage: %s sign --priv <priv.pem> --version <ver> --epoch <N> "
-                "[--tries <T>] [--wdt <sec>] --ifs <ifs.efi> [--root <root.img>] --out <bundle.qgb>\n",
+                "[--tries <T>] [--wdt <sec>] --ifs <ifs.efi> [--root <root.img>] --out <bundle.pxb>\n",
                 argv[0]);
         return 1;
     }
-    if (strlen(version) >= QGUARD_BUNDLE_VERSION_MAX) {
-        fprintf(stderr, "version string exceeds %u-byte limit\n", QGUARD_BUNDLE_VERSION_MAX - 1u);
+    if (strlen(version) >= PLEXOR_BUNDLE_VERSION_MAX) {
+        fprintf(stderr, "version string exceeds %u-byte limit\n", PLEXOR_BUNDLE_VERSION_MAX - 1u);
         return 1;
     }
 
-    qguard_bundle_hdr_t hdr;
+    plexor_bundle_hdr_t hdr;
     memset(&hdr, 0, sizeof(hdr));
-    hdr.magic = QGUARD_BUNDLE_MAGIC;
-    hdr.format_version = QGUARD_BUNDLE_FORMAT_VERSION;
+    hdr.magic = PLEXOR_BUNDLE_MAGIC;
+    hdr.format_version = PLEXOR_BUNDLE_FORMAT_VERSION;
     hdr.epoch = epoch;
     hdr.wdt_timeout_sec = wdt_sec;
     hdr.tries = tries;
     memcpy(hdr.version_str, version, strlen(version));
 
     uint32_t ifs_sz = 0;
-    if (qguard_bundle_sha256_file(ifs_path, hdr.ifs_sha256, &ifs_sz) != 0) {
+    if (plexor_bundle_sha256_file(ifs_path, hdr.ifs_sha256, &ifs_sz) != 0) {
         fprintf(stderr, "Failed to hash IFS %s: %s\n", ifs_path, strerror(errno));
         return 1;
     }
@@ -234,19 +234,19 @@ static int cmd_sign(int argc, char **argv)
 
     if (root_path) {
         uint32_t root_sz = 0;
-        if (qguard_bundle_sha256_file(root_path, hdr.root_sha256, &root_sz) != 0) {
+        if (plexor_bundle_sha256_file(root_path, hdr.root_sha256, &root_sz) != 0) {
             fprintf(stderr, "Failed to hash ROOT %s: %s\n", root_path, strerror(errno));
             return 1;
         }
         hdr.root_size = root_sz;
     }
 
-    if (!qguard_bundle_hdr_validate_basic(&hdr)) {
+    if (!plexor_bundle_hdr_validate_basic(&hdr)) {
         fprintf(stderr, "Invalid bundle header parameters (check sizes, epoch, wdt)\n");
         return 1;
     }
 
-    if (qguard_bundle_sign_hdr(&hdr, priv_path) != 0) {
+    if (plexor_bundle_sign_hdr(&hdr, priv_path) != 0) {
         fprintf(stderr, "Ed25519 signing failed (%s): %s\n", priv_path, strerror(errno));
         return 1;
     }
@@ -297,7 +297,7 @@ static int cmd_verify(int argc, char **argv)
         }
     }
     if (!pub_path || !bundle_path) {
-        fprintf(stderr, "Usage: %s verify --pub <pub.pem> <bundle.qgb>\n", argv[0]);
+        fprintf(stderr, "Usage: %s verify --pub <pub.pem> <bundle.pxb>\n", argv[0]);
         return 1;
     }
 
@@ -314,13 +314,13 @@ static int cmd_verify(int argc, char **argv)
         return 1;
     }
 
-    qguard_bundle_hdr_t hdr;
+    plexor_bundle_hdr_t hdr;
     if (read_full(fd, &hdr, sizeof(hdr)) != 0) {
         fprintf(stderr, "Failed to read bundle header\n");
         close(fd);
         return 1;
     }
-    if (!qguard_bundle_hdr_validate_basic(&hdr)) {
+    if (!plexor_bundle_hdr_validate_basic(&hdr)) {
         fprintf(stderr, "FAIL: Invalid bundle header magic/bounds\n");
         close(fd);
         return 1;
@@ -334,7 +334,7 @@ static int cmd_verify(int argc, char **argv)
         return 1;
     }
 
-    if (qguard_bundle_verify_hdr_sig(&hdr, pub_path) != 0) {
+    if (plexor_bundle_verify_hdr_sig(&hdr, pub_path) != 0) {
         fprintf(stderr, "FAIL: Ed25519 signature verification failed\n");
         close(fd);
         return 1;
@@ -367,7 +367,7 @@ static int cmd_verify(int argc, char **argv)
 static int cmd_inspect(int argc, char **argv)
 {
     if (argc != 3) {
-        fprintf(stderr, "Usage: %s inspect <bundle.qgb>\n", argv[0]);
+        fprintf(stderr, "Usage: %s inspect <bundle.pxb>\n", argv[0]);
         return 1;
     }
     int fd = open(argv[2], O_RDONLY);
@@ -375,11 +375,11 @@ static int cmd_inspect(int argc, char **argv)
         perror("open");
         return 1;
     }
-    qguard_bundle_hdr_t hdr;
+    plexor_bundle_hdr_t hdr;
     int rc = read_full(fd, &hdr, sizeof(hdr));
     close(fd);
-    if (rc != 0 || !qguard_bundle_hdr_validate_basic(&hdr)) {
-        fprintf(stderr, "Invalid QGuard bundle header\n");
+    if (rc != 0 || !plexor_bundle_hdr_validate_basic(&hdr)) {
+        fprintf(stderr, "Invalid Plexor bundle header\n");
         return 1;
     }
     print_header(&hdr);

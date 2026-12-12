@@ -1,5 +1,5 @@
 /*
- * qguard_gpt.c - Strict GPT primary header + partition array parser (QNX & Linux host)
+ * plexor_gpt.c - Strict GPT primary header + partition array parser (QNX & Linux host)
  */
 
 #ifndef _POSIX_C_SOURCE
@@ -13,8 +13,8 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "qguard_gpt.h"
-#include "qguard_meta.h"
+#include "plexor_gpt.h"
+#include "plexor_meta.h"
 
 static int pread_full(int fd, void *buf, size_t len, uint64_t offset)
 {
@@ -59,7 +59,7 @@ static int parse_and_validate_gpt_header(
     uint8_t hdr_copy[512];
     memcpy(hdr_copy, hdr, hdr_size);
     memset(hdr_copy + 16, 0, 4);
-    if (qguard_crc32(hdr_copy, hdr_size) != stored_hdr_crc) {
+    if (plexor_crc32(hdr_copy, hdr_size) != stored_hdr_crc) {
         return -1;
     }
 
@@ -86,16 +86,16 @@ static int parse_and_validate_gpt_header(
     return 0;
 }
 
-int qguard_gpt_is_gpt_disk(int fd)
+int plexor_gpt_is_gpt_disk(int fd)
 {
     uint8_t hdr[512];
-    if (pread_full(fd, hdr, sizeof(hdr), QGUARD_SECTOR_SIZE) != 0) {
+    if (pread_full(fd, hdr, sizeof(hdr), PLEXOR_SECTOR_SIZE) != 0) {
         return -1;
     }
     return (memcmp(hdr, "EFI PART", 8) == 0) ? 1 : 0;
 }
 
-int qguard_gpt_find_by_part_guid(int fd, const uint8_t part_guid[16], qguard_gpt_part_t *out)
+int plexor_gpt_find_by_part_guid(int fd, const uint8_t part_guid[16], plexor_gpt_part_t *out)
 {
     if (!part_guid || !out) {
         errno = EINVAL;
@@ -103,7 +103,7 @@ int qguard_gpt_find_by_part_guid(int fd, const uint8_t part_guid[16], qguard_gpt
     }
 
     uint8_t hdr[512];
-    if (pread_full(fd, hdr, sizeof(hdr), QGUARD_SECTOR_SIZE) != 0) {
+    if (pread_full(fd, hdr, sizeof(hdr), PLEXOR_SECTOR_SIZE) != 0) {
         return -1;
     }
 
@@ -119,18 +119,18 @@ int qguard_gpt_find_by_part_guid(int fd, const uint8_t part_guid[16], qguard_gpt
 
     size_t table_bytes = (size_t)num_entries * (size_t)entry_size;
     /* Sector-align reads for raw block devices (/dev/hd0 on QNX) */
-    size_t read_bytes = (table_bytes + (QGUARD_SECTOR_SIZE - 1u)) & ~(size_t)(QGUARD_SECTOR_SIZE - 1u);
+    size_t read_bytes = (table_bytes + (PLEXOR_SECTOR_SIZE - 1u)) & ~(size_t)(PLEXOR_SECTOR_SIZE - 1u);
     uint8_t *entries = (uint8_t *)malloc(read_bytes);
     if (!entries) {
         return -1;
     }
 
-    if (pread_full(fd, entries, read_bytes, entries_lba * (uint64_t)QGUARD_SECTOR_SIZE) != 0) {
+    if (pread_full(fd, entries, read_bytes, entries_lba * (uint64_t)PLEXOR_SECTOR_SIZE) != 0) {
         free(entries);
         return -1;
     }
 
-    if (qguard_crc32(entries, table_bytes) != expected_entries_crc) {
+    if (plexor_crc32(entries, table_bytes) != expected_entries_crc) {
         free(entries);
         errno = EBADMSG;
         return -1;
@@ -151,8 +151,8 @@ int qguard_gpt_find_by_part_guid(int fd, const uint8_t part_guid[16], qguard_gpt
             out->gpt_index = i;
             out->first_lba = first_lba;
             out->last_lba = last_lba;
-            out->byte_offset = first_lba * (uint64_t)QGUARD_SECTOR_SIZE;
-            out->byte_size = (last_lba - first_lba + 1ULL) * (uint64_t)QGUARD_SECTOR_SIZE;
+            out->byte_offset = first_lba * (uint64_t)PLEXOR_SECTOR_SIZE;
+            out->byte_size = (last_lba - first_lba + 1ULL) * (uint64_t)PLEXOR_SECTOR_SIZE;
             found = 0;
             break;
         }
@@ -165,15 +165,15 @@ int qguard_gpt_find_by_part_guid(int fd, const uint8_t part_guid[16], qguard_gpt
     return found;
 }
 
-int qguard_gpt_role_guid(qguard_part_role_t role, uint8_t out_guid[16])
+int plexor_gpt_role_guid(plexor_part_role_t role, uint8_t out_guid[16])
 {
-    static const uint8_t g_esp[16]    = QGUARD_ESP_PART_GUID_BYTES;
-    static const uint8_t g_meta[16]   = QGUARD_META_PART_GUID_BYTES;
-    static const uint8_t g_ifs_a[16]  = QGUARD_IFS_A_PART_GUID_BYTES;
-    static const uint8_t g_ifs_b[16]  = QGUARD_IFS_B_PART_GUID_BYTES;
-    static const uint8_t g_root_a[16] = QGUARD_ROOT_A_PART_GUID_BYTES;
-    static const uint8_t g_root_b[16] = QGUARD_ROOT_B_PART_GUID_BYTES;
-    static const uint8_t g_data[16]   = QGUARD_DATA_PART_GUID_BYTES;
+    static const uint8_t g_esp[16]    = PLEXOR_ESP_PART_GUID_BYTES;
+    static const uint8_t g_meta[16]   = PLEXOR_META_PART_GUID_BYTES;
+    static const uint8_t g_ifs_a[16]  = PLEXOR_IFS_A_PART_GUID_BYTES;
+    static const uint8_t g_ifs_b[16]  = PLEXOR_IFS_B_PART_GUID_BYTES;
+    static const uint8_t g_root_a[16] = PLEXOR_ROOT_A_PART_GUID_BYTES;
+    static const uint8_t g_root_b[16] = PLEXOR_ROOT_B_PART_GUID_BYTES;
+    static const uint8_t g_data[16]   = PLEXOR_DATA_PART_GUID_BYTES;
 
     if (!out_guid) {
         errno = EINVAL;
@@ -182,13 +182,13 @@ int qguard_gpt_role_guid(qguard_part_role_t role, uint8_t out_guid[16])
 
     const uint8_t *src = NULL;
     switch (role) {
-    case QGUARD_PART_ESP:    src = g_esp; break;
-    case QGUARD_PART_META:   src = g_meta; break;
-    case QGUARD_PART_IFS_A:  src = g_ifs_a; break;
-    case QGUARD_PART_IFS_B:  src = g_ifs_b; break;
-    case QGUARD_PART_ROOT_A: src = g_root_a; break;
-    case QGUARD_PART_ROOT_B: src = g_root_b; break;
-    case QGUARD_PART_DATA:   src = g_data; break;
+    case PLEXOR_PART_ESP:    src = g_esp; break;
+    case PLEXOR_PART_META:   src = g_meta; break;
+    case PLEXOR_PART_IFS_A:  src = g_ifs_a; break;
+    case PLEXOR_PART_IFS_B:  src = g_ifs_b; break;
+    case PLEXOR_PART_ROOT_A: src = g_root_a; break;
+    case PLEXOR_PART_ROOT_B: src = g_root_b; break;
+    case PLEXOR_PART_DATA:   src = g_data; break;
     default:
         errno = EINVAL;
         return -1;
@@ -197,13 +197,13 @@ int qguard_gpt_role_guid(qguard_part_role_t role, uint8_t out_guid[16])
     return 0;
 }
 
-int qguard_gpt_find_by_role(int fd, qguard_part_role_t role, qguard_gpt_part_t *out)
+int plexor_gpt_find_by_role(int fd, plexor_part_role_t role, plexor_gpt_part_t *out)
 {
     uint8_t guid[16];
-    if (qguard_gpt_role_guid(role, guid) != 0) {
+    if (plexor_gpt_role_guid(role, guid) != 0) {
         return -1;
     }
-    return qguard_gpt_find_by_part_guid(fd, guid, out);
+    return plexor_gpt_find_by_part_guid(fd, guid, out);
 }
 
 static int str_eq_nocase(const char *a, const char *b)
@@ -216,15 +216,15 @@ static int str_eq_nocase(const char *a, const char *b)
     return (*a == '\0' && *b == '\0');
 }
 
-int qguard_gpt_role_from_name(const char *name, qguard_part_role_t *out)
+int plexor_gpt_role_from_name(const char *name, plexor_part_role_t *out)
 {
     if (!name || !out) return -1;
-    if (str_eq_nocase(name, "ESP"))                                   { *out = QGUARD_PART_ESP;    return 0; }
-    if (str_eq_nocase(name, "QGUARD_META") || str_eq_nocase(name, "META")) { *out = QGUARD_PART_META;   return 0; }
-    if (str_eq_nocase(name, "IFS_A"))                                 { *out = QGUARD_PART_IFS_A;  return 0; }
-    if (str_eq_nocase(name, "IFS_B"))                                 { *out = QGUARD_PART_IFS_B;  return 0; }
-    if (str_eq_nocase(name, "ROOT_A"))                                { *out = QGUARD_PART_ROOT_A; return 0; }
-    if (str_eq_nocase(name, "ROOT_B"))                                { *out = QGUARD_PART_ROOT_B; return 0; }
-    if (str_eq_nocase(name, "DATA"))                                  { *out = QGUARD_PART_DATA;   return 0; }
+    if (str_eq_nocase(name, "ESP"))                                   { *out = PLEXOR_PART_ESP;    return 0; }
+    if (str_eq_nocase(name, "PLEXOR_META") || str_eq_nocase(name, "META")) { *out = PLEXOR_PART_META;   return 0; }
+    if (str_eq_nocase(name, "IFS_A"))                                 { *out = PLEXOR_PART_IFS_A;  return 0; }
+    if (str_eq_nocase(name, "IFS_B"))                                 { *out = PLEXOR_PART_IFS_B;  return 0; }
+    if (str_eq_nocase(name, "ROOT_A"))                                { *out = PLEXOR_PART_ROOT_A; return 0; }
+    if (str_eq_nocase(name, "ROOT_B"))                                { *out = PLEXOR_PART_ROOT_B; return 0; }
+    if (str_eq_nocase(name, "DATA"))                                  { *out = PLEXOR_PART_DATA;   return 0; }
     return -1;
 }

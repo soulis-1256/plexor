@@ -1,5 +1,5 @@
 #!/bin/sh
-# 10-core-devs - Built-in QGuard boot verification hook
+# 10-core-devs - Built-in Plexor boot verification hook
 # Verifies essential QNX microkernel resource managers are live before commit.
 set -e
 

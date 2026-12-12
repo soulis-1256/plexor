@@ -8,8 +8,8 @@
 [search=${QNX_TARGET}/x86_64:${QNX_TARGET}:build]
 
 [type=dir dperms=0755] etc
-[type=dir dperms=0755] etc/qguard
-[type=dir dperms=0755] etc/qguard/checks.d
+[type=dir dperms=0755] etc/plexor
+[type=dir dperms=0755] etc/plexor/checks.d
 [type=dir dperms=0755] bin
 [type=dir dperms=0755] sbin
 [type=dir dperms=0755] lib
@@ -20,7 +20,7 @@ VERSION=@VERSION@
 BUILD=@BUILD@
 }
 
-[perms=0444] etc/qguard_pub.pem=dev-keys/pub.pem
+[perms=0444] etc/plexor_pub.pem=dev-keys/pub.pem
 
 [perms=0444] etc/qcrypto.conf = {
 openssl-3 tags=*
@@ -33,7 +33,7 @@ nohook lookup-hostname
 }
 
 [perms=0755] etc/dhcpcd-hook.sh=images/dhcpcd_hook.sh
-[perms=0755] etc/qguard/checks.d/10-core-devs=images/check_core_devs.sh
+[perms=0755] etc/plexor/checks.d/10-core-devs=images/check_core_devs.sh
 
 # Entropy & networking daemons + utilities
 [perms=0755] sbin/random=usr/sbin/random
@@ -44,9 +44,9 @@ nohook lookup-hostname
 [perms=0755] sbin/route=sbin/route
 [perms=0755] sbin/ping=sbin/ping
 
-# QGuard OTA resource manager (/dev/ota + HTTP :8080) & one-shot boot verifier
-[perms=0755] sbin/qguardd=qguardd
-[perms=0755] sbin/qguard-verify=qguard-verify
+# Plexor OTA resource manager (/dev/ota + HTTP :8080) & one-shot boot verifier
+[perms=0755] sbin/plexord=plexord
+[perms=0755] sbin/plexor-verify=plexor-verify
 
 # Shared libraries (networking + OpenSSL 3 / qcrypto)
 lib/libsocket.so.4=lib/libsocket.so.4

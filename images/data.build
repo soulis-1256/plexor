@@ -2,8 +2,8 @@
 
 [num_sectors=65536]
 
-[type=dir dperms=0755] qguard
-[perms=0644] qguard/marker.txt = {
+[type=dir dperms=0755] plexor
+[perms=0644] plexor/marker.txt = {
 persistent-data-ok
 }
 

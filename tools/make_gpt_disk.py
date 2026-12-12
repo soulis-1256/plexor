@@ -4,7 +4,7 @@ make_gpt_disk.py - Deterministic, zero-root UEFI GPT dual-slot QNX 8.0 disk asse
 
 Partition layout (512-byte sectors, 1 MiB aligned, matching SPEC.md Section 3):
   1. ESP         (64 MiB) - Read-only EFI System Partition (BOOTX64.EFI only)
-  2. QGUARD_META ( 1 MiB) - Raw ping-pong A/B metadata partition
+  2. PLEXOR_META ( 1 MiB) - Raw ping-pong A/B metadata partition
   3. IFS_A       (16 MiB) - Raw Slot A QNX 8.0 UEFI IFS image
   4. IFS_B       (16 MiB) - Raw Slot B QNX 8.0 UEFI IFS image
   5. ROOT_A      (32 MiB) - QNX6 filesystem for Slot A (/system)
@@ -24,19 +24,19 @@ IFS_PART_BYTES = 16 * 1024 * 1024  # 16 MiB per raw IFS slot
 
 EFI_TYPE_GUID   = uuid.UUID("C12A7328-F81F-11D2-BA4B-00A0C93EC93B").bytes_le
 QNX6_TYPE_GUID  = uuid.UUID("CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1").bytes_le
-META_TYPE_GUID  = uuid.UUID("51475244-4D45-5441-0000-000000000001").bytes_le
-IFS_A_TYPE_GUID = uuid.UUID("51475244-4946-5341-0000-000000000001").bytes_le
-IFS_B_TYPE_GUID = uuid.UUID("51475244-4946-5342-0000-000000000002").bytes_le
+META_TYPE_GUID  = uuid.UUID("504C5852-4D45-5441-0000-000000000001").bytes_le
+IFS_A_TYPE_GUID = uuid.UUID("504C5852-4946-5341-0000-000000000001").bytes_le
+IFS_B_TYPE_GUID = uuid.UUID("504C5852-4946-5342-0000-000000000002").bytes_le
 
-# Deterministic unique partition GUIDs (matching include/qguard_meta.h)
-ESP_PART_GUID    = uuid.UUID("51475244-4D45-5441-5041-525400000001").bytes_le
-META_PART_GUID   = uuid.UUID("51475244-4D45-5441-5041-525400000002").bytes_le
-IFS_A_PART_GUID  = uuid.UUID("51475244-4D45-5441-5041-525400000003").bytes_le
-IFS_B_PART_GUID  = uuid.UUID("51475244-4D45-5441-5041-525400000004").bytes_le
-ROOT_A_PART_GUID = uuid.UUID("51475244-4D45-5441-5041-525400000005").bytes_le
-ROOT_B_PART_GUID = uuid.UUID("51475244-4D45-5441-5041-525400000006").bytes_le
-DATA_PART_GUID   = uuid.UUID("51475244-4D45-5441-5041-525400000007").bytes_le
-DISK_GUID        = uuid.UUID("51475244-4D45-5441-4449-534B00000000").bytes_le
+# Deterministic unique partition GUIDs (matching include/plexor_meta.h)
+ESP_PART_GUID    = uuid.UUID("504C5852-4D45-5441-5041-525400000001").bytes_le
+META_PART_GUID   = uuid.UUID("504C5852-4D45-5441-5041-525400000002").bytes_le
+IFS_A_PART_GUID  = uuid.UUID("504C5852-4D45-5441-5041-525400000003").bytes_le
+IFS_B_PART_GUID  = uuid.UUID("504C5852-4D45-5441-5041-525400000004").bytes_le
+ROOT_A_PART_GUID = uuid.UUID("504C5852-4D45-5441-5041-525400000005").bytes_le
+ROOT_B_PART_GUID = uuid.UUID("504C5852-4D45-5441-5041-525400000006").bytes_le
+DATA_PART_GUID   = uuid.UUID("504C5852-4D45-5441-5041-525400000007").bytes_le
+DISK_GUID        = uuid.UUID("504C5852-4D45-5441-4449-534B00000000").bytes_le
 
 
 def crc32_ieee(data: bytes) -> int:
@@ -100,7 +100,7 @@ def main() -> None:
     # Tuple: (name, type_guid, part_guid, source_path, min_partition_bytes)
     parts_spec = [
         ("ESP",         EFI_TYPE_GUID,   ESP_PART_GUID,    args.esp,    0),
-        ("QGUARD_META", META_TYPE_GUID,  META_PART_GUID,   args.meta,   0),
+        ("PLEXOR_META", META_TYPE_GUID,  META_PART_GUID,   args.meta,   0),
         ("IFS_A",       IFS_A_TYPE_GUID, IFS_A_PART_GUID,  args.ifs_a,  IFS_PART_BYTES),
         ("IFS_B",       IFS_B_TYPE_GUID, IFS_B_PART_GUID,  args.ifs_b,  IFS_PART_BYTES),
         ("ROOT_A",      QNX6_TYPE_GUID,  ROOT_A_PART_GUID, args.root_a, 0),

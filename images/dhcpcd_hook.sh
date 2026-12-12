@@ -1,5 +1,5 @@
 #!/bin/sh
-# Minimal dhcpcd hook for QGuard QNX 8.0 target.
+# Minimal dhcpcd hook for Plexor QNX 8.0 target.
 # dhcpcd configures interface IPv4 address and default route directly via
 # io-sock routing sockets; this hook persists DNS servers under /data/var/dhcpcd.
 

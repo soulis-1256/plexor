@@ -44,7 +44,7 @@ export function HeaderBar(props: HeaderBarProps) {
   return (
     <header class="masthead">
       <div class="mast-left">
-        <b class="mast-name">QGuard</b>
+        <b class="mast-name">Plexor</b>
         <span class="mast-thesis">
           Two full OS slots. Updates only ever write to the spare one.
         </span>
@@ -82,7 +82,7 @@ export function HeaderBar(props: HeaderBarProps) {
           type="button"
           class={`mast-btn mast-btn-inspector ${props.inspectorOpen ? 'is-open' : ''}`}
           onClick={props.onToggleInspector}
-          title="Open Technical Inspector (Live UART Serial, GPT Metadata & Custom .qgb Upload)"
+          title="Open Technical Inspector (Live UART Serial, GPT Metadata & Custom .pxb Upload)"
         >
           <Terminal size={13} />
           <span>Inspector</span>

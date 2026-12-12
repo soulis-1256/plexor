@@ -30,7 +30,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     tabLabel: 'Security',
     title: 'Tamper & Downgrade Gate',
     whatItTests:
-      'Sends a tampered update with a forged Ed25519 signature and an older v1.0.0 release. QGuard verifies both from the 256-byte header before touching disk.',
+      'Sends a tampered update with a forged Ed25519 signature and an older v1.0.0 release. Plexor verifies both from the 256-byte header before touching disk.',
     whatToWatch:
       'Both attacks trigger HTTP 403 / 409 stamps immediately while both OS slots stay at 0 MiB written.',
     nextId: '03_hang',
@@ -143,7 +143,7 @@ export function deriveConsolePhase(state: ConsoleSnapshot): ConsolePhase {
     return { kind: 'rollback', activeSlot, writingSlot: null, bootingSlot: slot };
   }
   if (vmState === 'booting') {
-    // Once qguard-verify has printed COMMITTED and disarmed WDT, transition atomically
+    // Once plexor-verify has printed COMMITTED and disarmed WDT, transition atomically
     // to online so the 150ms poll gap never renders a half-trial frame with Fallback on the new slot.
     if (bp.stage === 'committed') {
       const committedSlot = bp.booting_slot ?? activeSlot;

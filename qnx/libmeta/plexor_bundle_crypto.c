@@ -1,7 +1,7 @@
 /*
- * qguard_bundle_crypto.c - Shared OpenSSL 3 Ed25519 + SHA-256 Bundle Crypto
+ * plexor_bundle_crypto.c - Shared OpenSSL 3 Ed25519 + SHA-256 Bundle Crypto
  *
- * Compiled identically for host (qguard-bundle) and QNX 8.0 target (qguardd).
+ * Compiled identically for host (plexor-bundle) and QNX 8.0 target (plexord).
  */
 
 #ifndef _POSIX_C_SOURCE
@@ -19,9 +19,9 @@
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 
-#include "qguard_bundle.h"
+#include "plexor_bundle.h"
 
-int qguard_bundle_verify_hdr_sig(const qguard_bundle_hdr_t *hdr, const char *pubkey_pem_path)
+int plexor_bundle_verify_hdr_sig(const plexor_bundle_hdr_t *hdr, const char *pubkey_pem_path)
 {
     if (!hdr || !pubkey_pem_path) {
         errno = EINVAL;
@@ -55,8 +55,8 @@ int qguard_bundle_verify_hdr_sig(const qguard_bundle_hdr_t *hdr, const char *pub
     int ok = 0;
     if (EVP_DigestVerifyInit(mctx, NULL, NULL, NULL, pkey) == 1 &&
         EVP_DigestVerify(mctx,
-                         hdr->ed25519_sig, QGUARD_BUNDLE_SIG_LEN,
-                         (const unsigned char *)hdr, QGUARD_BUNDLE_SIGNED_LEN) == 1) {
+                         hdr->ed25519_sig, PLEXOR_BUNDLE_SIG_LEN,
+                         (const unsigned char *)hdr, PLEXOR_BUNDLE_SIGNED_LEN) == 1) {
         ok = 1;
     }
 
@@ -69,7 +69,7 @@ int qguard_bundle_verify_hdr_sig(const qguard_bundle_hdr_t *hdr, const char *pub
     return 0;
 }
 
-int qguard_bundle_sign_hdr(qguard_bundle_hdr_t *hdr, const char *privkey_pem_path)
+int plexor_bundle_sign_hdr(plexor_bundle_hdr_t *hdr, const char *privkey_pem_path)
 {
     if (!hdr || !privkey_pem_path) {
         errno = EINVAL;
@@ -100,13 +100,13 @@ int qguard_bundle_sign_hdr(qguard_bundle_hdr_t *hdr, const char *privkey_pem_pat
         return -1;
     }
 
-    size_t sig_len = QGUARD_BUNDLE_SIG_LEN;
+    size_t sig_len = PLEXOR_BUNDLE_SIG_LEN;
     int ok = 0;
     if (EVP_DigestSignInit(mctx, NULL, NULL, NULL, pkey) == 1 &&
         EVP_DigestSign(mctx,
                        hdr->ed25519_sig, &sig_len,
-                       (const unsigned char *)hdr, QGUARD_BUNDLE_SIGNED_LEN) == 1 &&
-        sig_len == QGUARD_BUNDLE_SIG_LEN) {
+                       (const unsigned char *)hdr, PLEXOR_BUNDLE_SIGNED_LEN) == 1 &&
+        sig_len == PLEXOR_BUNDLE_SIG_LEN) {
         ok = 1;
     }
 
@@ -119,7 +119,7 @@ int qguard_bundle_sign_hdr(qguard_bundle_hdr_t *hdr, const char *privkey_pem_pat
     return 0;
 }
 
-int qguard_bundle_keygen(const char *privkey_pem_path, const char *pubkey_pem_path)
+int plexor_bundle_keygen(const char *privkey_pem_path, const char *pubkey_pem_path)
 {
     if (!privkey_pem_path || !pubkey_pem_path) {
         errno = EINVAL;
@@ -175,7 +175,7 @@ int qguard_bundle_keygen(const char *privkey_pem_path, const char *pubkey_pem_pa
     return 0;
 }
 
-int qguard_bundle_sha256_file(const char *path, uint8_t out_hash[32], uint32_t *out_size)
+int plexor_bundle_sha256_file(const char *path, uint8_t out_hash[32], uint32_t *out_size)
 {
     if (!path || !out_hash || !out_size) {
         errno = EINVAL;

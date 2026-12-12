@@ -1,5 +1,5 @@
 /*
- * qguard_meta_io.c - Shared POSIX ping-pong QGUARD_META read/write/transition engine
+ * plexor_meta_io.c - Shared POSIX ping-pong PLEXOR_META read/write/transition engine
  */
 
 #ifndef _POSIX_C_SOURCE
@@ -12,8 +12,8 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "qguard_gpt.h"
-#include "qguard_meta_io.h"
+#include "plexor_gpt.h"
+#include "plexor_meta_io.h"
 
 static int pread_full(int fd, void *buf, size_t len, uint64_t offset)
 {
@@ -53,14 +53,14 @@ static int pwrite_full(int fd, const void *buf, size_t len, uint64_t offset)
     return 0;
 }
 
-int qguard_meta_io_resolve(int fd, uint64_t *out_base_offset)
+int plexor_meta_io_resolve(int fd, uint64_t *out_base_offset)
 {
     if (!out_base_offset) {
         errno = EINVAL;
         return -1;
     }
 
-    int is_gpt = qguard_gpt_is_gpt_disk(fd);
+    int is_gpt = plexor_gpt_is_gpt_disk(fd);
     if (is_gpt < 0) {
         return -1;
     }
@@ -69,15 +69,15 @@ int qguard_meta_io_resolve(int fd, uint64_t *out_base_offset)
         return 0;
     }
 
-    qguard_gpt_part_t part;
-    if (qguard_gpt_find_by_role(fd, QGUARD_PART_META, &part) != 0) {
+    plexor_gpt_part_t part;
+    if (plexor_gpt_find_by_role(fd, PLEXOR_PART_META, &part) != 0) {
         return -1;
     }
     *out_base_offset = part.byte_offset;
     return 0;
 }
 
-int qguard_meta_io_read(int fd, uint64_t base_offset, qguard_meta_pair_t *out)
+int plexor_meta_io_read(int fd, uint64_t base_offset, plexor_meta_pair_t *out)
 {
     if (!out) {
         errno = EINVAL;
@@ -85,20 +85,20 @@ int qguard_meta_io_read(int fd, uint64_t base_offset, qguard_meta_pair_t *out)
     }
     memset(out, 0, sizeof(*out));
 
-    uint8_t buf[QGUARD_META_BLOCK_SIZE];
-    if (pread_full(fd, buf, sizeof(buf), base_offset + QGUARD_META_COPY0_OFFSET) != 0) {
+    uint8_t buf[PLEXOR_META_BLOCK_SIZE];
+    if (pread_full(fd, buf, sizeof(buf), base_offset + PLEXOR_META_COPY0_OFFSET) != 0) {
         return -1;
     }
-    memcpy(&out->copy[0], buf, sizeof(qguard_meta_t));
+    memcpy(&out->copy[0], buf, sizeof(plexor_meta_t));
 
-    if (pread_full(fd, buf, sizeof(buf), base_offset + QGUARD_META_COPY1_OFFSET) != 0) {
+    if (pread_full(fd, buf, sizeof(buf), base_offset + PLEXOR_META_COPY1_OFFSET) != 0) {
         return -1;
     }
-    memcpy(&out->copy[1], buf, sizeof(qguard_meta_t));
+    memcpy(&out->copy[1], buf, sizeof(plexor_meta_t));
 
-    out->valid[0] = qguard_meta_is_valid(&out->copy[0]);
-    out->valid[1] = qguard_meta_is_valid(&out->copy[1]);
-    out->active_copy = qguard_meta_select(&out->copy[0], &out->copy[1]);
+    out->valid[0] = plexor_meta_is_valid(&out->copy[0]);
+    out->valid[1] = plexor_meta_is_valid(&out->copy[1]);
+    out->active_copy = plexor_meta_select(&out->copy[0], &out->copy[1]);
     if (out->active_copy == 0) {
         out->current = out->copy[0];
     } else if (out->active_copy == 1) {
@@ -107,11 +107,11 @@ int qguard_meta_io_read(int fd, uint64_t base_offset, qguard_meta_pair_t *out)
     return 0;
 }
 
-int qguard_meta_io_write_next(
+int plexor_meta_io_write_next(
     int fd,
     uint64_t base_offset,
     int current_copy,
-    qguard_meta_t *next,
+    plexor_meta_t *next,
     int *out_written_copy
 )
 {
@@ -121,16 +121,16 @@ int qguard_meta_io_write_next(
     }
 
     int target_copy = (current_copy == 0) ? 1 : 0;
-    next->magic = QGUARD_META_MAGIC;
-    next->version = QGUARD_META_VERSION;
+    next->magic = PLEXOR_META_MAGIC;
+    next->version = PLEXOR_META_VERSION;
     next->seq++;
-    next->crc32 = qguard_meta_compute_crc(next);
+    next->crc32 = plexor_meta_compute_crc(next);
 
-    uint8_t block[QGUARD_META_BLOCK_SIZE];
+    uint8_t block[PLEXOR_META_BLOCK_SIZE];
     memset(block, 0, sizeof(block));
     memcpy(block, next, sizeof(*next));
 
-    uint64_t off = base_offset + (target_copy == 0 ? QGUARD_META_COPY0_OFFSET : QGUARD_META_COPY1_OFFSET);
+    uint64_t off = base_offset + (target_copy == 0 ? PLEXOR_META_COPY0_OFFSET : PLEXOR_META_COPY1_OFFSET);
     if (pwrite_full(fd, block, sizeof(block), off) != 0) {
         return -1;
     }
@@ -143,7 +143,7 @@ int qguard_meta_io_write_next(
     return 0;
 }
 
-int qguard_meta_io_init_file(
+int plexor_meta_io_init_file(
     const char *path,
     uint8_t active_slot,
     uint32_t wdt_sec,
@@ -152,12 +152,12 @@ int qguard_meta_io_init_file(
     uint32_t ifs_b_size
 )
 {
-    if (!path || active_slot > QGUARD_SLOT_B) {
+    if (!path || active_slot > PLEXOR_SLOT_B) {
         errno = EINVAL;
         return -1;
     }
-    if (wdt_sec < QGUARD_MIN_WDT_SEC || wdt_sec > QGUARD_MAX_WDT_SEC) {
-        wdt_sec = QGUARD_DEFAULT_WDT_SEC;
+    if (wdt_sec < PLEXOR_MIN_WDT_SEC || wdt_sec > PLEXOR_MAX_WDT_SEC) {
+        wdt_sec = PLEXOR_DEFAULT_WDT_SEC;
     }
 
     int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
@@ -165,21 +165,21 @@ int qguard_meta_io_init_file(
         return -1;
     }
 
-    uint8_t zero[QGUARD_META_BLOCK_SIZE];
+    uint8_t zero[PLEXOR_META_BLOCK_SIZE];
     memset(zero, 0, sizeof(zero));
-    uint32_t blocks = QGUARD_META_PART_SIZE / QGUARD_META_BLOCK_SIZE;
+    uint32_t blocks = PLEXOR_META_PART_SIZE / PLEXOR_META_BLOCK_SIZE;
     for (uint32_t i = 0; i < blocks; i++) {
-        if (pwrite_full(fd, zero, sizeof(zero), (uint64_t)i * QGUARD_META_BLOCK_SIZE) != 0) {
+        if (pwrite_full(fd, zero, sizeof(zero), (uint64_t)i * PLEXOR_META_BLOCK_SIZE) != 0) {
             close(fd);
             return -1;
         }
     }
 
-    qguard_meta_t m;
+    plexor_meta_t m;
     memset(&m, 0, sizeof(m));
     m.active_slot = active_slot;
     m.pending_slot = active_slot;
-    m.state = QGUARD_STATE_CONFIRMED;
+    m.state = PLEXOR_STATE_CONFIRMED;
     m.tries_left = 0;
     m.wdt_timeout_sec = wdt_sec;
     m.min_epoch = epoch;
@@ -189,14 +189,14 @@ int qguard_meta_io_init_file(
     m.slot_b_ifs_size = ifs_b_size;
 
     /* Passing current_copy = -1 writes initial record seq=1 to copy[0] */
-    int rc = qguard_meta_io_write_next(fd, 0, -1, &m, NULL);
+    int rc = plexor_meta_io_write_next(fd, 0, -1, &m, NULL);
     int saved = errno;
     close(fd);
     errno = saved;
     return rc;
 }
 
-int qguard_meta_io_stage_trial(
+int plexor_meta_io_stage_trial(
     int fd,
     uint64_t base_offset,
     uint8_t target_slot,
@@ -205,17 +205,17 @@ int qguard_meta_io_stage_trial(
     uint32_t target_epoch,
     uint32_t target_ifs_size,
     const uint8_t *target_sha256_or_null,
-    qguard_meta_t *out_committed,
+    plexor_meta_t *out_committed,
     int *out_written_copy
 )
 {
-    if (target_slot > QGUARD_SLOT_B || tries == 0) {
+    if (target_slot > PLEXOR_SLOT_B || tries == 0) {
         errno = EINVAL;
         return -1;
     }
 
-    qguard_meta_pair_t pair;
-    if (qguard_meta_io_read(fd, base_offset, &pair) != 0) {
+    plexor_meta_pair_t pair;
+    if (plexor_meta_io_read(fd, base_offset, &pair) != 0) {
         return -1;
     }
 
@@ -225,19 +225,19 @@ int qguard_meta_io_stage_trial(
         return -1;
     }
 
-    qguard_meta_t next = pair.current;
+    plexor_meta_t next = pair.current;
 
-    if (wdt_sec >= QGUARD_MIN_WDT_SEC && wdt_sec <= QGUARD_MAX_WDT_SEC) {
+    if (wdt_sec >= PLEXOR_MIN_WDT_SEC && wdt_sec <= PLEXOR_MAX_WDT_SEC) {
         next.wdt_timeout_sec = wdt_sec;
-    } else if (next.wdt_timeout_sec < QGUARD_MIN_WDT_SEC) {
-        next.wdt_timeout_sec = QGUARD_DEFAULT_WDT_SEC;
+    } else if (next.wdt_timeout_sec < PLEXOR_MIN_WDT_SEC) {
+        next.wdt_timeout_sec = PLEXOR_DEFAULT_WDT_SEC;
     }
 
     next.pending_slot = target_slot;
-    next.state = QGUARD_STATE_TRIAL;
+    next.state = PLEXOR_STATE_TRIAL;
     next.tries_left = tries;
 
-    if (target_slot == QGUARD_SLOT_A) {
+    if (target_slot == PLEXOR_SLOT_A) {
         if (target_epoch > 0) next.slot_a_epoch = target_epoch;
         if (target_ifs_size > 0) next.slot_a_ifs_size = target_ifs_size;
         if (target_sha256_or_null) memcpy(next.slot_a_sha256, target_sha256_or_null, 32);
@@ -247,7 +247,7 @@ int qguard_meta_io_stage_trial(
         if (target_sha256_or_null) memcpy(next.slot_b_sha256, target_sha256_or_null, 32);
     }
 
-    if (qguard_meta_io_write_next(fd, base_offset, pair.active_copy, &next, out_written_copy) != 0) {
+    if (plexor_meta_io_write_next(fd, base_offset, pair.active_copy, &next, out_written_copy) != 0) {
         return -1;
     }
     if (out_committed) {
@@ -256,22 +256,22 @@ int qguard_meta_io_stage_trial(
     return 0;
 }
 
-int qguard_meta_io_commit(
+int plexor_meta_io_commit(
     int fd,
     uint64_t base_offset,
     uint8_t target_slot,
-    qguard_meta_t *out_committed,
+    plexor_meta_t *out_committed,
     int *out_written_copy,
     int *out_changed
 )
 {
-    if (target_slot > QGUARD_SLOT_B) {
+    if (target_slot > PLEXOR_SLOT_B) {
         errno = EINVAL;
         return -1;
     }
 
-    qguard_meta_pair_t pair;
-    if (qguard_meta_io_read(fd, base_offset, &pair) != 0) {
+    plexor_meta_pair_t pair;
+    if (plexor_meta_io_read(fd, base_offset, &pair) != 0) {
         return -1;
     }
 
@@ -281,7 +281,7 @@ int qguard_meta_io_commit(
         return -1;
     }
 
-    if (pair.current.state == QGUARD_STATE_CONFIRMED &&
+    if (pair.current.state == PLEXOR_STATE_CONFIRMED &&
         pair.current.active_slot == target_slot) {
         if (out_committed) *out_committed = pair.current;
         if (out_written_copy) *out_written_copy = pair.active_copy;
@@ -289,20 +289,20 @@ int qguard_meta_io_commit(
         return 0;
     }
 
-    qguard_meta_t next = pair.current;
+    plexor_meta_t next = pair.current;
 
     next.active_slot = target_slot;
     next.pending_slot = target_slot;
-    next.state = QGUARD_STATE_CONFIRMED;
+    next.state = PLEXOR_STATE_CONFIRMED;
     next.tries_left = 0;
 
     /* Advance monotonic anti-downgrade floor once a higher-epoch slot is confirmed healthy */
-    uint32_t confirmed_epoch = (target_slot == QGUARD_SLOT_A) ? next.slot_a_epoch : next.slot_b_epoch;
+    uint32_t confirmed_epoch = (target_slot == PLEXOR_SLOT_A) ? next.slot_a_epoch : next.slot_b_epoch;
     if (confirmed_epoch > next.min_epoch) {
         next.min_epoch = confirmed_epoch;
     }
 
-    if (qguard_meta_io_write_next(fd, base_offset, pair.active_copy, &next, out_written_copy) != 0) {
+    if (plexor_meta_io_write_next(fd, base_offset, pair.active_copy, &next, out_written_copy) != 0) {
         return -1;
     }
     if (out_committed) *out_committed = next;

@@ -1,5 +1,5 @@
 /*
- * qguard_resmgr.c - QNX Neutrino 8.0 /dev/ota Resource Manager
+ * plexor_resmgr.c - QNX Neutrino 8.0 /dev/ota Resource Manager
  *
  * Attaches /dev/ota/status and /dev/ota/ctl directly to procnto's pathname
  * manager so QNX services and shells inspect live A/B state via standard POSIX
@@ -15,28 +15,28 @@
 #include <string.h>
 #include <unistd.h>
 
-struct qguard_ocb;
-#define IOFUNC_OCB_T struct qguard_ocb
+struct plexor_ocb;
+#define IOFUNC_OCB_T struct plexor_ocb
 
 #include <sys/dispatch.h>
 #include <sys/iofunc.h>
 #include <sys/resmgr.h>
 
-#include "qguard_ota.h"
-#include "qguard_resmgr.h"
-#include "qguard_status.h"
+#include "plexor_ota.h"
+#include "plexor_resmgr.h"
+#include "plexor_status.h"
 
-#define QGUARD_INODE_STATUS  1u
-#define QGUARD_INODE_CTL     2u
-#define QGUARD_STATUS_CAP    4096u
+#define PLEXOR_INODE_STATUS  1u
+#define PLEXOR_INODE_CTL     2u
+#define PLEXOR_STATUS_CAP    4096u
 
-struct qguard_ocb {
+struct plexor_ocb {
     iofunc_ocb_t base;
     char        *snapshot;
     size_t       snap_len;
 };
 
-struct qguard_resmgr {
+struct plexor_resmgr {
     dispatch_t        *dpp;
     dispatch_context_t *ctp;
     resmgr_connect_funcs_t connect_funcs;
@@ -52,21 +52,21 @@ struct qguard_resmgr {
     volatile int           stop;
 };
 
-static qguard_ota_ctx_t *g_resmgr_ota_ctx = NULL;
+static plexor_ota_ctx_t *g_resmgr_ota_ctx = NULL;
 
-static struct qguard_ocb *qguard_ocb_calloc(resmgr_context_t *ctp, iofunc_attr_t *attr)
+static struct plexor_ocb *plexor_ocb_calloc(resmgr_context_t *ctp, iofunc_attr_t *attr)
 {
     (void)ctp;
-    struct qguard_ocb *ocb = (struct qguard_ocb *)calloc(1, sizeof(*ocb));
+    struct plexor_ocb *ocb = (struct plexor_ocb *)calloc(1, sizeof(*ocb));
     if (!ocb) return NULL;
 
-    if (attr && attr->inode == QGUARD_INODE_STATUS && g_resmgr_ota_ctx) {
-        ocb->snapshot = (char *)malloc(QGUARD_STATUS_CAP);
+    if (attr && attr->inode == PLEXOR_INODE_STATUS && g_resmgr_ota_ctx) {
+        ocb->snapshot = (char *)malloc(PLEXOR_STATUS_CAP);
         if (!ocb->snapshot) {
             free(ocb);
             return NULL;
         }
-        int len = qguard_status_format_json(ocb->snapshot, QGUARD_STATUS_CAP, g_resmgr_ota_ctx);
+        int len = plexor_status_format_json(ocb->snapshot, PLEXOR_STATUS_CAP, g_resmgr_ota_ctx);
         if (len < 0) {
             free(ocb->snapshot);
             free(ocb);
@@ -77,16 +77,16 @@ static struct qguard_ocb *qguard_ocb_calloc(resmgr_context_t *ctp, iofunc_attr_t
     return ocb;
 }
 
-static void qguard_ocb_free(struct qguard_ocb *ocb)
+static void plexor_ocb_free(struct plexor_ocb *ocb)
 {
     if (!ocb) return;
     free(ocb->snapshot);
     free(ocb);
 }
 
-static int qguard_io_read(resmgr_context_t *ctp, io_read_t *msg, void *raw_ocb)
+static int plexor_io_read(resmgr_context_t *ctp, io_read_t *msg, void *raw_ocb)
 {
-    struct qguard_ocb *ocb = (struct qguard_ocb *)raw_ocb;
+    struct plexor_ocb *ocb = (struct plexor_ocb *)raw_ocb;
     int nonblock = 0;
     int status = iofunc_read_verify(ctp, msg, &ocb->base, &nonblock);
     if (status != EOK) {
@@ -95,7 +95,7 @@ static int qguard_io_read(resmgr_context_t *ctp, io_read_t *msg, void *raw_ocb)
     if ((msg->i.xtype & _IO_XTYPE_MASK) != _IO_XTYPE_NONE) {
         return ENOSYS;
     }
-    if (ocb->base.attr->inode != QGUARD_INODE_STATUS || !ocb->snapshot) {
+    if (ocb->base.attr->inode != PLEXOR_INODE_STATUS || !ocb->snapshot) {
         return EACCES;
     }
 
@@ -117,9 +117,9 @@ static int qguard_io_read(resmgr_context_t *ctp, io_read_t *msg, void *raw_ocb)
     return _RESMGR_NPARTS(1);
 }
 
-static int qguard_io_write(resmgr_context_t *ctp, io_write_t *msg, void *raw_ocb)
+static int plexor_io_write(resmgr_context_t *ctp, io_write_t *msg, void *raw_ocb)
 {
-    struct qguard_ocb *ocb = (struct qguard_ocb *)raw_ocb;
+    struct plexor_ocb *ocb = (struct plexor_ocb *)raw_ocb;
     int nonblock = 0;
     int status = iofunc_write_verify(ctp, msg, &ocb->base, &nonblock);
     if (status != EOK) {
@@ -128,7 +128,7 @@ static int qguard_io_write(resmgr_context_t *ctp, io_write_t *msg, void *raw_ocb
     if ((msg->i.xtype & _IO_XTYPE_MASK) != _IO_XTYPE_NONE) {
         return ENOSYS;
     }
-    if (ocb->base.attr->inode != QGUARD_INODE_CTL || !g_resmgr_ota_ctx) {
+    if (ocb->base.attr->inode != PLEXOR_INODE_CTL || !g_resmgr_ota_ctx) {
         return EACCES;
     }
 
@@ -155,16 +155,16 @@ static int qguard_io_write(resmgr_context_t *ctp, io_write_t *msg, void *raw_ocb
     }
 
     if (strcmp(cmd, "commit") == 0) {
-        if (qguard_ota_commit_running(g_resmgr_ota_ctx) != 0) {
+        if (plexor_ota_commit_running(g_resmgr_ota_ctx) != 0) {
             return errno ? errno : EIO;
         }
     } else if (strcmp(cmd, "pet") == 0) {
-        if (qguard_ota_pet_wdt() != 0) {
+        if (plexor_ota_pet_wdt() != 0) {
             return errno ? errno : EIO;
         }
     } else if (strcmp(cmd, "reboot") == 0) {
         _IO_SET_WRITE_NBYTES(ctp, (int)msg->i.nbytes);
-        qguard_ota_reboot_now();
+        plexor_ota_reboot_now();
         return _RESMGR_NPARTS(0);
     } else {
         return EINVAL;
@@ -176,7 +176,7 @@ static int qguard_io_write(resmgr_context_t *ctp, io_write_t *msg, void *raw_ocb
 
 static void *resmgr_worker(void *arg)
 {
-    qguard_resmgr_t *rm = (qguard_resmgr_t *)arg;
+    plexor_resmgr_t *rm = (plexor_resmgr_t *)arg;
     while (!rm->stop) {
         dispatch_context_t *next = dispatch_block(rm->ctp);
         if (!next) {
@@ -189,14 +189,14 @@ static void *resmgr_worker(void *arg)
     return NULL;
 }
 
-int qguard_resmgr_start(qguard_ota_ctx_t *ota_ctx, qguard_resmgr_t **out_rm)
+int plexor_resmgr_start(plexor_ota_ctx_t *ota_ctx, plexor_resmgr_t **out_rm)
 {
     if (!ota_ctx || !out_rm) {
         errno = EINVAL;
         return -1;
     }
 
-    qguard_resmgr_t *rm = (qguard_resmgr_t *)calloc(1, sizeof(*rm));
+    plexor_resmgr_t *rm = (plexor_resmgr_t *)calloc(1, sizeof(*rm));
     if (!rm) {
         return -1;
     }
@@ -217,20 +217,20 @@ int qguard_resmgr_start(qguard_ota_ctx_t *ota_ctx, qguard_resmgr_t **out_rm)
 
     iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &rm->connect_funcs,
                      _RESMGR_IO_NFUNCS, &rm->io_funcs);
-    rm->io_funcs.read = qguard_io_read;
-    rm->io_funcs.write = qguard_io_write;
+    rm->io_funcs.read = plexor_io_read;
+    rm->io_funcs.write = plexor_io_write;
 
     rm->ocb_funcs.nfuncs = _IOFUNC_NFUNCS;
-    rm->ocb_funcs.ocb_calloc = qguard_ocb_calloc;
-    rm->ocb_funcs.ocb_free = qguard_ocb_free;
+    rm->ocb_funcs.ocb_calloc = plexor_ocb_calloc;
+    rm->ocb_funcs.ocb_free = plexor_ocb_free;
     rm->mount.funcs = &rm->ocb_funcs;
 
     iofunc_attr_init(&rm->attr_status, S_IFREG | 0444, NULL, NULL);
-    rm->attr_status.inode = QGUARD_INODE_STATUS;
+    rm->attr_status.inode = PLEXOR_INODE_STATUS;
     rm->attr_status.mount = &rm->mount;
 
     iofunc_attr_init(&rm->attr_ctl, S_IFREG | 0200, NULL, NULL);
-    rm->attr_ctl.inode = QGUARD_INODE_CTL;
+    rm->attr_ctl.inode = PLEXOR_INODE_CTL;
     rm->attr_ctl.mount = &rm->mount;
 
     rm->id_status = resmgr_attach(rm->dpp, &rattr, "/dev/ota/status",
@@ -274,7 +274,7 @@ int qguard_resmgr_start(qguard_ota_ctx_t *ota_ctx, qguard_resmgr_t **out_rm)
     return 0;
 }
 
-void qguard_resmgr_stop(qguard_resmgr_t *rm)
+void plexor_resmgr_stop(plexor_resmgr_t *rm)
 {
     if (!rm) return;
     rm->stop = 1;

@@ -1,5 +1,5 @@
 /*
- * qguard_verify.c - One-shot deterministic boot verifier for QGuard (QNX 8.0)
+ * plexor_verify.c - One-shot deterministic boot verifier for Plexor (QNX 8.0)
  *
  * Replaces a resident background healthcheck daemon with a bounded, fail-closed
  * RTOS-native boot verification gate invoked once by slot-init.sh:
@@ -10,8 +10,8 @@
  *   5. Local HTTP OTA endpoint (127.0.0.1:<port> GET /health) reachability check
  *   6. Sorted, per-hook timeout-bounded executable hooks in checks.d/
  *
- * Only if 100% of checks pass does qguard-verify write "commit" to /dev/ota/ctl
- * (which persists QGUARD_META and disarms the hardware WDT) and exit 0, leaving
+ * Only if 100% of checks pass does plexor-verify write "commit" to /dev/ota/ctl
+ * (which persists PLEXOR_META and disarms the hardware WDT) and exit 0, leaving
  * zero extra resident processes or periodic wakeups on the RTOS. On any check
  * failure or hook timeout, it exits non-zero without committing so the armed
  * hardware watchdog forces automatic UEFI rollback.
@@ -38,7 +38,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define DEFAULT_CHECKS_DIR     "/system/etc/qguard/checks.d"
+#define DEFAULT_CHECKS_DIR     "/system/etc/plexor/checks.d"
 #define DEFAULT_IFACE          "vtnet0"
 #define DEFAULT_HTTP_PORT      8080u
 #define DEFAULT_HOOK_TIMEOUT   3
@@ -146,33 +146,33 @@ static int check_system_mount(void)
     struct stat st_root;
     struct stat st_sys;
     if (stat("/", &st_root) != 0 || stat("/system", &st_sys) != 0) {
-        fprintf(stderr, "[qguard-verify] CHECK system_mount: FAIL (stat failed: %s)\n", strerror(errno));
+        fprintf(stderr, "[plexor-verify] CHECK system_mount: FAIL (stat failed: %s)\n", strerror(errno));
         return -1;
     }
     if (!S_ISDIR(st_sys.st_mode) || st_sys.st_dev == st_root.st_dev) {
-        fprintf(stderr, "[qguard-verify] CHECK system_mount: FAIL (/system is not a mounted filesystem)\n");
+        fprintf(stderr, "[plexor-verify] CHECK system_mount: FAIL (/system is not a mounted filesystem)\n");
         return -1;
     }
 
     char rel[512];
     if (read_entire_file("/system/etc/slot-release", rel, sizeof(rel), NULL) != 0) {
-        fprintf(stderr, "[qguard-verify] CHECK system_mount: FAIL (cannot read /system/etc/slot-release: %s)\n",
+        fprintf(stderr, "[plexor-verify] CHECK system_mount: FAIL (cannot read /system/etc/slot-release: %s)\n",
                 strerror(errno));
         return -1;
     }
     if (!strstr(rel, "VERSION=") || !strstr(rel, "BUILD=")) {
-        fprintf(stderr, "[qguard-verify] CHECK system_mount: FAIL (malformed /system/etc/slot-release)\n");
+        fprintf(stderr, "[plexor-verify] CHECK system_mount: FAIL (malformed /system/etc/slot-release)\n");
         return -1;
     }
 
     char pub[512];
-    if (read_entire_file("/system/etc/qguard_pub.pem", pub, sizeof(pub), NULL) != 0 ||
+    if (read_entire_file("/system/etc/plexor_pub.pem", pub, sizeof(pub), NULL) != 0 ||
         !strstr(pub, "-----BEGIN PUBLIC KEY-----")) {
-        fprintf(stderr, "[qguard-verify] CHECK system_mount: FAIL (missing/invalid /system/etc/qguard_pub.pem)\n");
+        fprintf(stderr, "[plexor-verify] CHECK system_mount: FAIL (missing/invalid /system/etc/plexor_pub.pem)\n");
         return -1;
     }
 
-    printf("[qguard-verify] CHECK system_mount: PASS (/system mounted, release & Ed25519 pubkey intact)\n");
+    printf("[plexor-verify] CHECK system_mount: PASS (/system mounted, release & Ed25519 pubkey intact)\n");
     return 0;
 }
 
@@ -182,24 +182,24 @@ static int check_data_rw(void)
     struct stat st_sys;
     struct stat st_data;
     if (stat("/", &st_root) != 0 || stat("/system", &st_sys) != 0 || stat("/data", &st_data) != 0) {
-        fprintf(stderr, "[qguard-verify] CHECK data_rw: FAIL (stat failed: %s)\n", strerror(errno));
+        fprintf(stderr, "[plexor-verify] CHECK data_rw: FAIL (stat failed: %s)\n", strerror(errno));
         return -1;
     }
     if (!S_ISDIR(st_data.st_mode) || st_data.st_dev == st_root.st_dev || st_data.st_dev == st_sys.st_dev) {
-        fprintf(stderr, "[qguard-verify] CHECK data_rw: FAIL (/data is not a mounted filesystem)\n");
+        fprintf(stderr, "[plexor-verify] CHECK data_rw: FAIL (/data is not a mounted filesystem)\n");
         return -1;
     }
 
     char probe_path[128];
-    snprintf(probe_path, sizeof(probe_path), "/data/var/tmp/.qguard-verify.%ld", (long)getpid());
+    snprintf(probe_path, sizeof(probe_path), "/data/var/tmp/.plexor-verify.%ld", (long)getpid());
     (void)unlink(probe_path);
 
-    static const char probe_token[] = "qguard-verify-rw-ok\n";
+    static const char probe_token[] = "plexor-verify-rw-ok\n";
     const size_t token_len = sizeof(probe_token) - 1u;
 
     int fd = open(probe_path, O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (fd < 0) {
-        fprintf(stderr, "[qguard-verify] CHECK data_rw: FAIL (create %s: %s)\n", probe_path, strerror(errno));
+        fprintf(stderr, "[plexor-verify] CHECK data_rw: FAIL (create %s: %s)\n", probe_path, strerror(errno));
         return -1;
     }
     ssize_t wr = write(fd, probe_token, token_len);
@@ -208,7 +208,7 @@ static int check_data_rw(void)
     close(fd);
     if (wr != (ssize_t)token_len || fs_rc != 0) {
         (void)unlink(probe_path);
-        fprintf(stderr, "[qguard-verify] CHECK data_rw: FAIL (write/fsync failed: %s)\n", strerror(saved));
+        fprintf(stderr, "[plexor-verify] CHECK data_rw: FAIL (write/fsync failed: %s)\n", strerror(saved));
         return -1;
     }
 
@@ -217,11 +217,11 @@ static int check_data_rw(void)
     int rd_rc = read_entire_file(probe_path, verify_buf, sizeof(verify_buf), &rd_len);
     int ul_rc = unlink(probe_path);
     if (rd_rc != 0 || rd_len != token_len || memcmp(verify_buf, probe_token, token_len) != 0 || ul_rc != 0) {
-        fprintf(stderr, "[qguard-verify] CHECK data_rw: FAIL (readback/unlink mismatch)\n");
+        fprintf(stderr, "[plexor-verify] CHECK data_rw: FAIL (readback/unlink mismatch)\n");
         return -1;
     }
 
-    printf("[qguard-verify] CHECK data_rw: PASS (/data mounted rw, fsync & readback ok)\n");
+    printf("[plexor-verify] CHECK data_rw: PASS (/data mounted rw, fsync & readback ok)\n");
     return 0;
 }
 
@@ -229,7 +229,7 @@ static int check_network_iface(const char *ifname)
 {
     struct ifaddrs *ifap = NULL;
     if (getifaddrs(&ifap) != 0) {
-        fprintf(stderr, "[qguard-verify] CHECK net_iface: FAIL (getifaddrs: %s)\n", strerror(errno));
+        fprintf(stderr, "[plexor-verify] CHECK net_iface: FAIL (getifaddrs: %s)\n", strerror(errno));
         return -1;
     }
 
@@ -257,12 +257,12 @@ static int check_network_iface(const char *ifname)
     freeifaddrs(ifap);
 
     if (!found) {
-        fprintf(stderr, "[qguard-verify] CHECK net_iface: FAIL (%s has no active non-loopback IPv4 lease)\n",
+        fprintf(stderr, "[plexor-verify] CHECK net_iface: FAIL (%s has no active non-loopback IPv4 lease)\n",
                 ifname);
         return -1;
     }
 
-    printf("[qguard-verify] CHECK net_iface: PASS (%s UP+RUNNING ipv4=%s)\n", ifname, ip_str);
+    printf("[plexor-verify] CHECK net_iface: PASS (%s UP+RUNNING ipv4=%s)\n", ifname, ip_str);
     return 0;
 }
 
@@ -312,20 +312,20 @@ static int parse_ota_status(ota_status_summary_t *out)
 static int check_ota_resmgr(char expected_slot, ota_status_summary_t *out_summary)
 {
     if (parse_ota_status(out_summary) != 0) {
-        fprintf(stderr, "[qguard-verify] CHECK ota_resmgr: FAIL (cannot read/parse %s)\n", OTA_STATUS_PATH);
+        fprintf(stderr, "[plexor-verify] CHECK ota_resmgr: FAIL (cannot read/parse %s)\n", OTA_STATUS_PATH);
         return -1;
     }
     if (out_summary->running_slot[0] != expected_slot || out_summary->running_slot[1] != '\0') {
-        fprintf(stderr, "[qguard-verify] CHECK ota_resmgr: FAIL (running_slot='%s' != expected '%c')\n",
+        fprintf(stderr, "[plexor-verify] CHECK ota_resmgr: FAIL (running_slot='%s' != expected '%c')\n",
                 out_summary->running_slot, expected_slot);
         return -1;
     }
     if (!out_summary->wdt_available) {
-        fprintf(stderr, "[qguard-verify] CHECK ota_resmgr: FAIL (hardware watchdog unavailable)\n");
+        fprintf(stderr, "[plexor-verify] CHECK ota_resmgr: FAIL (hardware watchdog unavailable)\n");
         return -1;
     }
 
-    printf("[qguard-verify] CHECK ota_resmgr: PASS (/dev/ota/status slot=%s state=%s wdt_armed=%s)\n",
+    printf("[plexor-verify] CHECK ota_resmgr: PASS (/dev/ota/status slot=%s state=%s wdt_armed=%s)\n",
            out_summary->running_slot, out_summary->state,
            out_summary->wdt_enabled ? "yes" : "no");
     return 0;
@@ -335,7 +335,7 @@ static int check_ota_http(uint16_t port)
 {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
-        fprintf(stderr, "[qguard-verify] CHECK ota_http: FAIL (socket: %s)\n", strerror(errno));
+        fprintf(stderr, "[plexor-verify] CHECK ota_http: FAIL (socket: %s)\n", strerror(errno));
         return -1;
     }
 
@@ -352,7 +352,7 @@ static int check_ota_http(uint16_t port)
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        fprintf(stderr, "[qguard-verify] CHECK ota_http: FAIL (connect 127.0.0.1:%u: %s)\n",
+        fprintf(stderr, "[plexor-verify] CHECK ota_http: FAIL (connect 127.0.0.1:%u: %s)\n",
                 (unsigned)port, strerror(errno));
         close(fd);
         return -1;
@@ -368,7 +368,7 @@ static int check_ota_http(uint16_t port)
         ssize_t n = send(fd, req + sent, req_len - sent, 0);
         if (n <= 0) {
             if (n < 0 && errno == EINTR) continue;
-            fprintf(stderr, "[qguard-verify] CHECK ota_http: FAIL (send failed: %s)\n", strerror(errno));
+            fprintf(stderr, "[plexor-verify] CHECK ota_http: FAIL (send failed: %s)\n", strerror(errno));
             close(fd);
             return -1;
         }
@@ -390,12 +390,12 @@ static int check_ota_http(uint16_t port)
     resp[rlen] = '\0';
 
     if (strncmp(resp, "HTTP/1.1 200", 12) != 0 || !strstr(resp, "{\"ok\":true}")) {
-        fprintf(stderr, "[qguard-verify] CHECK ota_http: FAIL (unexpected response from 127.0.0.1:%u)\n",
+        fprintf(stderr, "[plexor-verify] CHECK ota_http: FAIL (unexpected response from 127.0.0.1:%u)\n",
                 (unsigned)port);
         return -1;
     }
 
-    printf("[qguard-verify] CHECK ota_http: PASS (127.0.0.1:%u GET /health -> 200 ok)\n", (unsigned)port);
+    printf("[plexor-verify] CHECK ota_http: PASS (127.0.0.1:%u GET /health -> 200 ok)\n", (unsigned)port);
     return 0;
 }
 
@@ -417,7 +417,7 @@ static int run_single_hook(const char *full_path, const char *name, char expecte
 {
     pid_t pid = fork();
     if (pid < 0) {
-        fprintf(stderr, "[qguard-verify] CHECK hook:%s: FAIL (fork: %s)\n", name, strerror(errno));
+        fprintf(stderr, "[plexor-verify] CHECK hook:%s: FAIL (fork: %s)\n", name, strerror(errno));
         return -1;
     }
     if (pid == 0) {
@@ -439,23 +439,23 @@ static int run_single_hook(const char *full_path, const char *name, char expecte
         pid_t w = waitpid(pid, &status, WNOHANG);
         if (w == pid) {
             if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-                printf("[qguard-verify] CHECK hook:%s: PASS\n", name);
+                printf("[plexor-verify] CHECK hook:%s: PASS\n", name);
                 return 0;
             }
             if (WIFEXITED(status)) {
-                fprintf(stderr, "[qguard-verify] CHECK hook:%s: FAIL (exit=%d)\n",
+                fprintf(stderr, "[plexor-verify] CHECK hook:%s: FAIL (exit=%d)\n",
                         name, WEXITSTATUS(status));
             } else if (WIFSIGNALED(status)) {
-                fprintf(stderr, "[qguard-verify] CHECK hook:%s: FAIL (signal=%d)\n",
+                fprintf(stderr, "[plexor-verify] CHECK hook:%s: FAIL (signal=%d)\n",
                         name, WTERMSIG(status));
             } else {
-                fprintf(stderr, "[qguard-verify] CHECK hook:%s: FAIL (abnormal wait status)\n", name);
+                fprintf(stderr, "[plexor-verify] CHECK hook:%s: FAIL (abnormal wait status)\n", name);
             }
             return -1;
         }
         if (w < 0) {
             if (errno == EINTR) continue;
-            fprintf(stderr, "[qguard-verify] CHECK hook:%s: FAIL (waitpid: %s)\n", name, strerror(errno));
+            fprintf(stderr, "[plexor-verify] CHECK hook:%s: FAIL (waitpid: %s)\n", name, strerror(errno));
             return -1;
         }
 
@@ -464,7 +464,7 @@ static int run_single_hook(const char *full_path, const char *name, char expecte
             (void)kill(pid, SIGKILL);
             while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
             }
-            fprintf(stderr, "[qguard-verify] CHECK hook:%s: FAIL (timeout >%ds)\n", name, timeout_sec);
+            fprintf(stderr, "[plexor-verify] CHECK hook:%s: FAIL (timeout >%ds)\n", name, timeout_sec);
             return -1;
         }
 
@@ -478,10 +478,10 @@ static int run_checks_dir(const char *dir_path, char expected_slot, int timeout_
     DIR *dp = opendir(dir_path);
     if (!dp) {
         if (errno == ENOENT) {
-            printf("[qguard-verify] CHECK hooks: PASS (no %s directory)\n", dir_path);
+            printf("[plexor-verify] CHECK hooks: PASS (no %s directory)\n", dir_path);
             return 0;
         }
-        fprintf(stderr, "[qguard-verify] CHECK hooks: FAIL (opendir %s: %s)\n", dir_path, strerror(errno));
+        fprintf(stderr, "[plexor-verify] CHECK hooks: FAIL (opendir %s: %s)\n", dir_path, strerror(errno));
         return -1;
     }
 
@@ -495,7 +495,7 @@ static int run_checks_dir(const char *dir_path, char expected_slot, int timeout_
         char full[PATH_MAX];
         int n = snprintf(full, sizeof(full), "%s/%s", dir_path, ent->d_name);
         if (n < 0 || (size_t)n >= sizeof(full)) {
-            fprintf(stderr, "[qguard-verify] CHECK hooks: FAIL (path too long: %s)\n", ent->d_name);
+            fprintf(stderr, "[plexor-verify] CHECK hooks: FAIL (path too long: %s)\n", ent->d_name);
             goto fail;
         }
 
@@ -504,12 +504,12 @@ static int run_checks_dir(const char *dir_path, char expected_slot, int timeout_
         if (!S_ISREG(st.st_mode) || (st.st_mode & 0111) == 0) continue;
 
         if (count >= MAX_HOOKS) {
-            fprintf(stderr, "[qguard-verify] CHECK hooks: FAIL (exceeded max %d hooks)\n", MAX_HOOKS);
+            fprintf(stderr, "[plexor-verify] CHECK hooks: FAIL (exceeded max %d hooks)\n", MAX_HOOKS);
             goto fail;
         }
         names[count] = strdup(ent->d_name);
         if (!names[count]) {
-            fprintf(stderr, "[qguard-verify] CHECK hooks: FAIL (out of memory)\n");
+            fprintf(stderr, "[plexor-verify] CHECK hooks: FAIL (out of memory)\n");
             goto fail;
         }
         count++;
@@ -518,7 +518,7 @@ static int run_checks_dir(const char *dir_path, char expected_slot, int timeout_
     dp = NULL;
 
     if (count == 0) {
-        printf("[qguard-verify] CHECK hooks: PASS (0 executable hooks in %s)\n", dir_path);
+        printf("[plexor-verify] CHECK hooks: PASS (0 executable hooks in %s)\n", dir_path);
         return 0;
     }
 
@@ -616,7 +616,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    printf("[qguard-verify] Starting one-shot boot verification for Slot %c\n", expected_slot);
+    printf("[plexor-verify] Starting one-shot boot verification for Slot %c\n", expected_slot);
 
     ota_status_summary_t pre;
     if (check_system_mount() != 0 ||
@@ -626,18 +626,18 @@ int main(int argc, char **argv)
         check_ota_http(http_port) != 0 ||
         run_checks_dir(checks_dir, expected_slot, hook_timeout) != 0) {
         fprintf(stderr,
-                "[qguard-verify] VERIFICATION FAILED -> Slot %c NOT committed (WDT remains armed for rollback)\n",
+                "[plexor-verify] VERIFICATION FAILED -> Slot %c NOT committed (WDT remains armed for rollback)\n",
                 expected_slot);
         return 1;
     }
 
     if (dry_run) {
-        printf("[qguard-verify] ALL CHECKS PASSED (dry-run; Slot %c not modified)\n", expected_slot);
+        printf("[plexor-verify] ALL CHECKS PASSED (dry-run; Slot %c not modified)\n", expected_slot);
         return 0;
     }
 
     if (write_ota_ctl("commit\n") != 0) {
-        fprintf(stderr, "[qguard-verify] Commit via %s failed: %s (WDT remains armed)\n",
+        fprintf(stderr, "[plexor-verify] Commit via %s failed: %s (WDT remains armed)\n",
                 OTA_CTL_PATH, strerror(errno));
         return 1;
     }
@@ -647,16 +647,16 @@ int main(int argc, char **argv)
         post.active_slot[0] != expected_slot ||
         strcmp(post.state, "CONFIRMED") != 0 ||
         post.wdt_enabled) {
-        fprintf(stderr, "[qguard-verify] Post-commit state validation failed (active=%s state=%s wdt=%d)\n",
+        fprintf(stderr, "[plexor-verify] Post-commit state validation failed (active=%s state=%s wdt=%d)\n",
                 post.active_slot, post.state, post.wdt_enabled);
         return 1;
     }
 
     if (strcmp(pre.state, "TRIAL") == 0) {
-        printf("[qguard-verify] ALL CHECKS PASSED -> COMMITTED Slot %c (WDT disarmed; exiting cleanly)\n",
+        printf("[plexor-verify] ALL CHECKS PASSED -> COMMITTED Slot %c (WDT disarmed; exiting cleanly)\n",
                expected_slot);
     } else {
-        printf("[qguard-verify] ALL CHECKS PASSED -> Slot %c CONFIRMED (WDT disarmed; exiting cleanly)\n",
+        printf("[plexor-verify] ALL CHECKS PASSED -> Slot %c CONFIRMED (WDT disarmed; exiting cleanly)\n",
                expected_slot);
     }
     return 0;

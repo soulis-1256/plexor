@@ -1,9 +1,9 @@
 /*
- * qguard_status.c - Live JSON status serializer for QGuard (QNX 8.0)
+ * plexor_status.c - Live JSON status serializer for Plexor (QNX 8.0)
  *
  * Collects immutable running slot identity, live OTA state, raw GPT ping-pong
- * QGUARD_META state (both copies), and hardware watchdog registers via
- * qguard_wdt_hal into a strict JSON payload shared by HTTP and /dev/ota/status.
+ * PLEXOR_META state (both copies), and hardware watchdog registers via
+ * plexor_wdt_hal into a strict JSON payload shared by HTTP and /dev/ota/status.
  */
 
 #include <errno.h>
@@ -14,10 +14,10 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "qguard_meta.h"
-#include "qguard_meta_io.h"
-#include "qguard_wdt_hal.h"
-#include "qguard_status.h"
+#include "plexor_meta.h"
+#include "plexor_meta_io.h"
+#include "plexor_wdt_hal.h"
+#include "plexor_status.h"
 
 typedef struct {
     char  *buf;
@@ -104,7 +104,7 @@ static void parse_slot_release(
     fclose(fp);
 }
 
-int qguard_status_format_json(char *out_json, size_t out_cap, qguard_ota_ctx_t *ctx)
+int plexor_status_format_json(char *out_json, size_t out_cap, plexor_ota_ctx_t *ctx)
 {
     if (!out_json || out_cap < 64u || !ctx || !ctx->disk_dev) {
         errno = EINVAL;
@@ -115,8 +115,8 @@ int qguard_status_format_json(char *out_json, size_t out_cap, qguard_ota_ctx_t *
     char build_id[64];
     parse_slot_release(ctx->slot_release_path, version, sizeof(version), build_id, sizeof(build_id));
 
-    qguard_ota_progress_t prog;
-    qguard_ota_get_progress(ctx, &prog);
+    plexor_ota_progress_t prog;
+    plexor_ota_get_progress(ctx, &prog);
 
     int fd = open(ctx->disk_dev, O_RDONLY);
     if (fd < 0) {
@@ -124,11 +124,11 @@ int qguard_status_format_json(char *out_json, size_t out_cap, qguard_ota_ctx_t *
     }
 
     uint64_t meta_off = 0;
-    qguard_meta_pair_t pair;
+    plexor_meta_pair_t pair;
     memset(&pair, 0, sizeof(pair));
-    int meta_rc = qguard_meta_io_resolve(fd, &meta_off);
+    int meta_rc = plexor_meta_io_resolve(fd, &meta_off);
     if (meta_rc == 0) {
-        meta_rc = qguard_meta_io_read(fd, meta_off, &pair);
+        meta_rc = plexor_meta_io_read(fd, meta_off, &pair);
     }
     close(fd);
     if (meta_rc != 0) {
@@ -140,19 +140,19 @@ int qguard_status_format_json(char *out_json, size_t out_cap, qguard_ota_ctx_t *
     }
 
     int wdt_ok = 0;
-    qguard_wdt_info_t wdt;
+    plexor_wdt_info_t wdt;
     memset(&wdt, 0, sizeof(wdt));
-    const qguard_wdt_ops_t *ops = NULL;
-    qguard_wdt_t *wh = NULL;
-    if (qguard_wdt_open_default(&ops, &wh) == 0) {
+    const plexor_wdt_ops_t *ops = NULL;
+    plexor_wdt_t *wh = NULL;
+    if (plexor_wdt_open_default(&ops, &wh) == 0) {
         if (ops->get_info(wh, &wdt) == 0) {
             wdt_ok = 1;
         }
         ops->close(wh);
     }
 
-    const qguard_meta_t *cur = &pair.current;
-    char slot_str[2] = { qguard_slot_char(ctx->running_slot), '\0' };
+    const plexor_meta_t *cur = &pair.current;
+    char slot_str[2] = { plexor_slot_char(ctx->running_slot), '\0' };
     json_writer_t jw = { .buf = out_json, .cap = out_cap, .len = 0, .overflow = 0 };
 
     jw_appendf(&jw, "{\"running_slot\":");
@@ -179,12 +179,12 @@ int qguard_status_format_json(char *out_json, size_t out_cap, qguard_ota_ctx_t *
         "\"rollback_count\":%u,\"last_boot_flags\":%u,"
         "\"min_epoch\":%u,\"slot_a_epoch\":%u,\"slot_b_epoch\":%u,"
         "\"slot_a_ifs_size\":%u,\"slot_b_ifs_size\":%u,\"copies\":[",
-        (unsigned long long)(meta_off / QGUARD_SECTOR_SIZE),
+        (unsigned long long)(meta_off / PLEXOR_SECTOR_SIZE),
         pair.active_copy,
         (unsigned long long)cur->seq,
-        qguard_slot_char(cur->active_slot),
-        qguard_slot_char(cur->pending_slot),
-        qguard_state_name(cur->state),
+        plexor_slot_char(cur->active_slot),
+        plexor_slot_char(cur->pending_slot),
+        plexor_state_name(cur->state),
         (unsigned)cur->tries_left,
         (unsigned)cur->wdt_timeout_sec,
         (unsigned)cur->rollback_count,
@@ -196,7 +196,7 @@ int qguard_status_format_json(char *out_json, size_t out_cap, qguard_ota_ctx_t *
         (unsigned)cur->slot_b_ifs_size);
 
     for (int i = 0; i < 2; i++) {
-        const qguard_meta_t *c = &pair.copy[i];
+        const plexor_meta_t *c = &pair.copy[i];
         jw_appendf(&jw,
             "%s{\"index\":%d,\"valid\":%s,\"seq\":%llu,"
             "\"active_slot\":\"%c\",\"pending_slot\":\"%c\","
@@ -206,9 +206,9 @@ int qguard_status_format_json(char *out_json, size_t out_cap, qguard_ota_ctx_t *
             i,
             pair.valid[i] ? "true" : "false",
             (unsigned long long)c->seq,
-            qguard_slot_char(c->active_slot),
-            qguard_slot_char(c->pending_slot),
-            qguard_state_name(c->state),
+            plexor_slot_char(c->active_slot),
+            plexor_slot_char(c->pending_slot),
+            plexor_state_name(c->state),
             (unsigned)c->tries_left,
             (unsigned)c->rollback_count,
             (unsigned)c->min_epoch,

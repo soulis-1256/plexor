@@ -88,7 +88,7 @@ const EMPTY_COMPLETED: Record<ScenarioId, boolean> = {
 
 declare global {
   interface Window {
-    __qguardDemo?: {
+    __plexorDemo?: {
       setFocus: (override: DemoFocusOverride | null) => void;
       setSnapshot: (snapshot: ConsoleSnapshot | null) => void;
     };
@@ -146,14 +146,14 @@ export function App() {
       onSerialReset: () => setSerialLines([]),
     });
 
-    window.__qguardDemo = {
+    window.__plexorDemo = {
       setFocus: (override) => setDemoFocus(override),
       setSnapshot: (snapshot) => setDemoSnapshot(snapshot),
     };
 
     onCleanup(() => {
       disconnect();
-      delete window.__qguardDemo;
+      delete window.__plexorDemo;
     });
   });
 
