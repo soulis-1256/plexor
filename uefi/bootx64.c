@@ -147,16 +147,13 @@ static EFI_PCI_IO_PROTOCOL *find_i6300esb(EFI_BOOT_SERVICES *bs)
             continue;
         }
         if (ids[0] == I6300ESB_PCI_VID && ids[1] == I6300ESB_PCI_DID) {
-            UINT64 supported = 0;
-            pci->Attributes(pci, EfiPciIoAttributeOperationSupported, 0, &supported);
-            UINT64 enable = supported & (EFI_PCI_IO_ATTRIBUTE_MEMORY | EFI_PCI_IO_ATTRIBUTE_BUS_MASTER);
-            if (enable) {
-                pci->Attributes(pci, EfiPciIoAttributeOperationEnable, enable, NULL);
-            }
+            /* The watchdog uses BAR0 only. No DMA or bus mastering needed. */
             UINT16 cmd = 0;
-            if (!EFI_ERROR(pci->Pci.Read(pci, EfiPciIoWidthUint16, I6300ESB_PCI_CMD_REG, 1, &cmd))) {
-                cmd |= I6300ESB_PCI_CMD_MEM;
-                pci->Pci.Write(pci, EfiPciIoWidthUint16, I6300ESB_PCI_CMD_REG, 1, &cmd);
+            if (EFI_ERROR(pci->Attributes(pci, EfiPciIoAttributeOperationEnable,
+                                          EFI_PCI_IO_ATTRIBUTE_MEMORY, NULL)) ||
+                EFI_ERROR(pci->Pci.Read(pci, EfiPciIoWidthUint16, I6300ESB_PCI_CMD_REG, 1, &cmd)) ||
+                !(cmd & I6300ESB_PCI_CMD_MEM)) {
+                continue;
             }
             found = pci;
             break;
@@ -166,12 +163,12 @@ static EFI_PCI_IO_PROTOCOL *find_i6300esb(EFI_BOOT_SERVICES *bs)
     return found;
 }
 
-static void i6300esb_unlock(EFI_PCI_IO_PROTOCOL *pci)
+static int i6300esb_unlock(EFI_PCI_IO_PROTOCOL *pci)
 {
     UINT16 u1 = I6300ESB_UNLOCK1;
     UINT16 u2 = I6300ESB_UNLOCK2;
-    pci->Mem.Write(pci, EfiPciIoWidthUint16, 0, I6300ESB_MMIO_RELOAD, 1, &u1);
-    pci->Mem.Write(pci, EfiPciIoWidthUint16, 0, I6300ESB_MMIO_RELOAD, 1, &u2);
+    return EFI_ERROR(pci->Mem.Write(pci, EfiPciIoWidthUint16, 0, I6300ESB_MMIO_RELOAD, 1, &u1)) ||
+           EFI_ERROR(pci->Mem.Write(pci, EfiPciIoWidthUint16, 0, I6300ESB_MMIO_RELOAD, 1, &u2));
 }
 
 static int i6300esb_check_and_clear_prev_reset(EFI_PCI_IO_PROTOCOL *pci)
@@ -183,8 +180,10 @@ static int i6300esb_check_and_clear_prev_reset(EFI_PCI_IO_PROTOCOL *pci)
     }
     if ((val & (I6300ESB_TIMEOUT_BIT | I6300ESB_TIMEOUT_BIT_ALT)) != 0) {
         UINT16 clr = I6300ESB_TIMEOUT_BIT;
-        i6300esb_unlock(pci);
-        pci->Mem.Write(pci, EfiPciIoWidthUint16, 0, I6300ESB_MMIO_RELOAD, 1, &clr);
+        if (i6300esb_unlock(pci) ||
+            EFI_ERROR(pci->Mem.Write(pci, EfiPciIoWidthUint16, 0, I6300ESB_MMIO_RELOAD, 1, &clr))) {
+            puts_ascii("[PLEXOR-UEFI] WARNING: Could not clear previous watchdog reset flag\n");
+        }
         return 1;
     }
     return 0;
@@ -198,7 +197,7 @@ static int i6300esb_arm(EFI_PCI_IO_PROTOCOL *pci, uint32_t timeout_sec)
 
     /* Ensure disabled first so 0 -> 1 transition cleanly starts stage 1 */
     UINT8 lock_dis = 0x00;
-    pci->Pci.Write(pci, EfiPciIoWidthUint8, I6300ESB_LOCK_REG, 1, &lock_dis);
+    if (EFI_ERROR(pci->Pci.Write(pci, EfiPciIoWidthUint8, I6300ESB_LOCK_REG, 1, &lock_dis))) return -1;
 
     /* Config: reboot enabled (bit 5 = 0), 1 kHz scale (bit 2 = 0), int none (0x3) */
     UINT16 cfg = I6300ESB_CFG_INT_NONE;
@@ -208,12 +207,12 @@ static int i6300esb_arm(EFI_PCI_IO_PROTOCOL *pci, uint32_t timeout_sec)
 
     /* Program stage 1 & stage 2 20-bit preload counters */
     UINT32 p = preload;
-    i6300esb_unlock(pci);
-    if (EFI_ERROR(pci->Mem.Write(pci, EfiPciIoWidthUint32, 0, I6300ESB_MMIO_TIMER1, 1, &p))) {
+    if (i6300esb_unlock(pci) ||
+        EFI_ERROR(pci->Mem.Write(pci, EfiPciIoWidthUint32, 0, I6300ESB_MMIO_TIMER1, 1, &p))) {
         return -1;
     }
-    i6300esb_unlock(pci);
-    if (EFI_ERROR(pci->Mem.Write(pci, EfiPciIoWidthUint32, 0, I6300ESB_MMIO_TIMER2, 1, &p))) {
+    if (i6300esb_unlock(pci) ||
+        EFI_ERROR(pci->Mem.Write(pci, EfiPciIoWidthUint32, 0, I6300ESB_MMIO_TIMER2, 1, &p))) {
         return -1;
     }
 
@@ -224,8 +223,15 @@ static int i6300esb_arm(EFI_PCI_IO_PROTOCOL *pci, uint32_t timeout_sec)
     }
 
     UINT16 reload = I6300ESB_RELOAD_BIT;
-    i6300esb_unlock(pci);
-    pci->Mem.Write(pci, EfiPciIoWidthUint16, 0, I6300ESB_MMIO_RELOAD, 1, &reload);
+    UINT8 lock = 0;
+    if (i6300esb_unlock(pci) ||
+        EFI_ERROR(pci->Mem.Write(pci, EfiPciIoWidthUint16, 0, I6300ESB_MMIO_RELOAD, 1, &reload)) ||
+        EFI_ERROR(pci->Pci.Read(pci, EfiPciIoWidthUint8, I6300ESB_LOCK_REG, 1, &lock)) ||
+        EFI_ERROR(pci->Pci.Read(pci, EfiPciIoWidthUint16, I6300ESB_CONFIG_REG, 1, &cfg)) ||
+        !(lock & I6300ESB_LOCK_ENABLE) || (lock & I6300ESB_LOCK_LOCKED) ||
+        (cfg & I6300ESB_CFG_REBOOT_DIS)) {
+        return -1;
+    }
     return 0;
 }
 

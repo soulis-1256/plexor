@@ -112,7 +112,7 @@ def sha256_disk_slice(disk_img: str, offset: int, length: int) -> str:
     return h.hexdigest()
 
 
-def spawn_qemu(disk_img: str, hostfwd_port: int | None = None) -> tuple[subprocess.Popen, str]:
+def spawn_qemu(disk_img: str, hostfwd_port: int | None = None, *, watchdog: bool = True) -> tuple[subprocess.Popen, str]:
     vars_copy = disk_img + ".ovmf_vars.fd"
     shutil.copyfile(OVMF_VARS_SRC, vars_copy)
 
@@ -133,12 +133,12 @@ def spawn_qemu(disk_img: str, hostfwd_port: int | None = None) -> tuple[subproce
         "-device", "virtio-net-pci,netdev=net0",
         "-object", "rng-random,filename=/dev/urandom,id=rng0",
         "-device", "virtio-rng-pci,rng=rng0",
-        "-device", "i6300esb",
-        "-action", "watchdog=reset",
         "-nographic",
         "-serial", "stdio",
         "-monitor", "none",
     ]
+    if watchdog:
+        cmd.extend(["-device", "i6300esb", "-action", "watchdog=reset"])
     if os.access("/dev/kvm", os.W_OK):
         cmd[1:1] = ["-enable-kvm", "-cpu", "host"]
     else:
@@ -931,6 +931,21 @@ def test_13_torn_metadata() -> None:
     print("  PASS: Recovered A from a single valid copy, refused to guess with neither valid")
 
 
+def test_14_missing_watchdog() -> None:
+    print("\n=== TEST 14: No watchdog means no trial ===")
+    disk = os.path.join(BUILD, "test14-no-wdt.img")
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-good.img"), disk)
+    subprocess.run([META_TOOL, "trial", disk, "B", "1", "8"], check=True)
+    proc, vars_copy = spawn_qemu(disk, watchdog=False)
+    try:
+        log = wait_markers(proc, ["aborting TRIAL", "Chainloading raw GPT partition IFS_A",
+                                  "[QNX-SLOT-A] Mounted ROOT_A"], 35)
+        assert "Chainloading raw GPT partition IFS_B" not in log
+        print("  PASS: UEFI refused unprotected B and QNX mounted ROOT_A")
+    finally:
+        stop_qemu(proc, vars_copy)
+
+
 def main() -> int:
     try:
         test_1_healthy_slot_a()
@@ -946,7 +961,8 @@ def main() -> int:
         test_11_live_ota_a_to_b_to_a_roundtrip()
         test_12_pending_trial_is_immutable()
         test_13_torn_metadata()
-        print("\nALL 13 LIVE QEMU VERIFICATION TESTS PASSED!")
+        test_14_missing_watchdog()
+        print("\nALL 14 LIVE QEMU VERIFICATION TESTS PASSED!")
         return 0
     except Exception as exc:
         print(f"\nTEST FAILED: {exc}", file=sys.stderr)

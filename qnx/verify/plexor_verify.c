@@ -272,6 +272,7 @@ typedef struct {
     char state[24];
     int  wdt_available;
     int  wdt_enabled;
+    int  wdt_reboot_enabled;
 } ota_status_summary_t;
 
 static int parse_ota_status(ota_status_summary_t *out)
@@ -305,6 +306,7 @@ static int parse_ota_status(ota_status_summary_t *out)
     }
 
     out->wdt_available = find_bounded_substr(wdt_pos, end, "\"available\":true");
+    out->wdt_reboot_enabled = find_bounded_substr(wdt_pos, end, "\"reboot_enabled\":true");
     out->wdt_enabled   = find_bounded_substr(wdt_pos, end, "\"enabled\":true");
     return 0;
 }
@@ -322,6 +324,12 @@ static int check_ota_resmgr(char expected_slot, ota_status_summary_t *out_summar
     }
     if (!out_summary->wdt_available) {
         fprintf(stderr, "[plexor-verify] CHECK ota_resmgr: FAIL (hardware watchdog unavailable)\n");
+        return -1;
+    }
+
+    if (strcmp(out_summary->state, "TRIAL") == 0 &&
+        (!out_summary->wdt_enabled || !out_summary->wdt_reboot_enabled)) {
+        fprintf(stderr, "[plexor-verify] CHECK ota_resmgr: FAIL (trial lacks watchdog reset protection)\n");
         return -1;
     }
 
@@ -642,11 +650,11 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    ota_status_summary_t post;
+    ota_status_summary_t post = {0};
     if (parse_ota_status(&post) != 0 ||
         post.active_slot[0] != expected_slot ||
         strcmp(post.state, "CONFIRMED") != 0 ||
-        post.wdt_enabled) {
+        !post.wdt_available || post.wdt_enabled) {
         fprintf(stderr, "[plexor-verify] Post-commit state validation failed (active=%s state=%s wdt=%d)\n",
                 post.active_slot, post.state, post.wdt_enabled);
         return 1;

@@ -140,7 +140,7 @@ All partitions are 1 MiB aligned on a standard GPT disk (512-byte sectors) with 
 
 ## 5. Hardware Watchdog & Platform Engineering Notes
 
-1. **Early-Boot Arming (Fail-Closed):** `BOOTX64.EFI` arms the Intel `i6300esb` PCI watchdog (`VID=0x8086, DID=0x25AB`) **before** calling `LoadImage`/`StartImage` on every `TRIAL` boot. If arming fails or the hardware watchdog is absent on a `TRIAL` boot, `BOOTX64.EFI` fails closed and immediately rolls back to `active_slot` rather than booting an unguarded candidate. Even a dead-on-arrival IFS or early kernel hang triggers a hardware reset and rollback.
+1. **Early-Boot Arming (Fail-Closed):** `BOOTX64.EFI` arms the Intel `i6300esb` PCI watchdog (`VID=0x8086, DID=0x25AB`) **before** calling `LoadImage`/`StartImage` on every `TRIAL` boot. UEFI reads back the enable, lock and reset configuration. The QNX verifier also requires an enabled reset timer during trial. If arming fails or the hardware watchdog is absent on a `TRIAL` boot, `BOOTX64.EFI` fails closed and immediately rolls back to `active_slot` rather than booting an unguarded candidate. Even a dead-on-arrival IFS or early kernel hang triggers a hardware reset and rollback.
 2. **Hardware Reset Attribution:** On boot, `BOOTX64.EFI` inspects `ESB_RELOAD_REG` (`0x0C`) bits 9/12 (`previous_reboot_flag`), clears the latch, and sets `PLEXOR_LBF_WDT_RESET_SEEN` in `PLEXOR_META` so QNX telemetry records hardware-watchdog rollbacks explicitly.
 3. **Key Low-Level Platform Mechanics:**
    - **QNX UEFI Fixed `ImageBase`:** `mkifsf_uefi` outputs `IMAGE_FILE_RELOCS_STRIPPED` PE32+ executables at the `[image=...]` address. `[image=64m]` (`0x4000000`) avoids collisions with OVMF low-memory allocations.
