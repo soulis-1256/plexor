@@ -318,9 +318,33 @@ static EFI_STATUS meta_write_copy(EFI_BLOCK_IO_PROTOCOL *bio, int copy_idx, cons
     memcpy(io_buf, in, sizeof(plexor_meta_t));
     EFI_STATUS st = bio->WriteBlocks(bio, bio->Media->MediaId, lba, PLEXOR_META_BLOCK_SIZE, io_buf);
     if (EFI_ERROR(st)) return st;
-    if (bio->FlushBlocks) {
-        bio->FlushBlocks(bio);
-    }
+    if (!bio->FlushBlocks) return EFI_UNSUPPORTED;
+    st = bio->FlushBlocks(bio);
+    if (EFI_ERROR(st)) return st;
+
+    /* QNX independently reads the record to pick ROOT. Never boot an IFS
+     * unless the exact state it depends on can also be read back. */
+    plexor_meta_t check;
+    st = meta_read_copy(bio, copy_idx, &check, io_buf);
+    if (EFI_ERROR(st)) return st;
+    return mem_eq(&check, in, sizeof(check)) ? EFI_SUCCESS : EFI_LOAD_ERROR;
+}
+
+static EFI_STATUS persist_transition(EFI_BLOCK_IO_PROTOCOL *bio, int *active_copy,
+                                     plexor_meta_t *meta, uint8_t *io_buf)
+{
+    if (meta->seq == UINT64_MAX) return EFI_LOAD_ERROR;
+    int next = 1 - *active_copy;
+    meta->seq++;
+    meta->crc32 = plexor_meta_compute_crc(meta);
+    EFI_STATUS st = meta_write_copy(bio, next, meta, io_buf);
+    if (EFI_ERROR(st)) return st;
+    *active_copy = next;
+    puts_ascii("[PLEXOR-UEFI] Wrote ping-pong copy ");
+    put_u64((uint64_t)next);
+    puts_ascii(" seq=");
+    put_u64(meta->seq);
+    puts_ascii(" OK\n");
     return EFI_SUCCESS;
 }
 
@@ -535,43 +559,32 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     static const uint8_t meta_guid[16] = PLEXOR_META_PART_GUID_BYTES;
     EFI_BLOCK_IO_PROTOCOL *meta_bio = find_gpt_partition_by_guid(bs, meta_guid, NULL);
 
-    plexor_meta_t c0, c1, meta;
-    memset(&c0, 0, sizeof(c0));
-    memset(&c1, 0, sizeof(c1));
-    memset(&meta, 0, sizeof(meta));
-
-    int active_copy = -1;
-    if (meta_bio) {
-        meta_read_copy(meta_bio, 0, &c0, io_buf);
-        meta_read_copy(meta_bio, 1, &c1, io_buf);
-        active_copy = plexor_meta_select(&c0, &c1);
-        puts_ascii("[PLEXOR-UEFI] PLEXOR_META partition found (copy0=");
-        puts_ascii(plexor_meta_is_valid(&c0) ? "OK" : "BAD");
-        puts_ascii(" seq=");
-        put_u64(c0.seq);
-        puts_ascii(", copy1=");
-        puts_ascii(plexor_meta_is_valid(&c1) ? "OK" : "BAD");
-        puts_ascii(" seq=");
-        put_u64(c1.seq);
-        puts_ascii(")\n");
-    } else {
-        puts_ascii("[PLEXOR-UEFI] WARNING: PLEXOR_META partition not found; defaulting to Slot A\n");
+    plexor_meta_t c0, c1;
+    /* A failed read could hide a newer record that QNX will see. A readable
+     * but torn record, in contrast, is rejected by both CRC checks. */
+    if (!meta_bio ||
+        EFI_ERROR(meta_read_copy(meta_bio, 0, &c0, io_buf)) ||
+        EFI_ERROR(meta_read_copy(meta_bio, 1, &c1, io_buf))) {
+        puts_ascii("[PLEXOR-UEFI] RECOVERY REQUIRED: boot metadata unavailable\n");
+        bs->FreePool(io_buf);
+        return EFI_LOAD_ERROR;
     }
-
-    if (active_copy == 0) {
-        meta = c0;
-    } else if (active_copy == 1) {
-        meta = c1;
-    } else {
-        meta.magic = PLEXOR_META_MAGIC;
-        meta.version = PLEXOR_META_VERSION;
-        meta.seq = 0;
-        meta.active_slot = PLEXOR_SLOT_A;
-        meta.pending_slot = PLEXOR_SLOT_A;
-        meta.state = PLEXOR_STATE_CONFIRMED;
-        meta.tries_left = 0;
-        meta.wdt_timeout_sec = PLEXOR_DEFAULT_WDT_SEC;
+    int active_copy = plexor_meta_select(&c0, &c1);
+    puts_ascii("[PLEXOR-UEFI] PLEXOR_META partition found (copy0=");
+    puts_ascii(plexor_meta_is_valid(&c0) ? "OK" : "BAD");
+    puts_ascii(" seq=");
+    put_u64(c0.seq);
+    puts_ascii(", copy1=");
+    puts_ascii(plexor_meta_is_valid(&c1) ? "OK" : "BAD");
+    puts_ascii(" seq=");
+    put_u64(c1.seq);
+    puts_ascii(")\n");
+    if (active_copy < 0) {
+        puts_ascii("[PLEXOR-UEFI] RECOVERY REQUIRED: no valid boot metadata\n");
+        bs->FreePool(io_buf);
+        return EFI_LOAD_ERROR;
     }
+    plexor_meta_t meta = active_copy == 0 ? c0 : c1;
 
     /* 4. Execute A/B state transition */
     uint8_t target_slot = meta.active_slot;
@@ -621,21 +634,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         puts_ascii(")\n");
     }
 
-    /* Ping-pong metadata commit: write ONLY to the older/inactive copy */
-    int last_active_copy = active_copy;
-    if (dirty && meta_bio) {
-        int write_copy = (last_active_copy == 0) ? 1 : 0;
-        meta.seq++;
-        meta.crc32 = plexor_meta_compute_crc(&meta);
-        EFI_STATUS wst = meta_write_copy(meta_bio, write_copy, &meta, io_buf);
-        puts_ascii("[PLEXOR-UEFI] Wrote ping-pong copy ");
-        put_u64((uint64_t)write_copy);
-        puts_ascii(" seq=");
-        put_u64(meta.seq);
-        puts_ascii(EFI_ERROR(wst) ? " FAILED\n" : " OK\n");
-        if (!EFI_ERROR(wst)) {
-            last_active_copy = write_copy;
-        }
+    if (dirty && EFI_ERROR(persist_transition(meta_bio, &active_copy, &meta, io_buf))) {
+        puts_ascii("[PLEXOR-UEFI] RECOVERY REQUIRED: boot transition not persisted\n");
+        bs->FreePool(io_buf);
+        return EFI_LOAD_ERROR;
     }
 
     /* 5. Arm hardware watchdog BEFORE loading/starting QNX on trial boots */
@@ -653,11 +655,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             meta.last_boot_flags = PLEXOR_LBF_ROLLBACK_EVENT;
             target_slot = meta.active_slot;
             arm_watchdog = 0;
-            if (meta_bio) {
-                int rb_copy = (last_active_copy == 0) ? 1 : 0;
-                meta.seq++;
-                meta.crc32 = plexor_meta_compute_crc(&meta);
-                (void)meta_write_copy(meta_bio, rb_copy, &meta, io_buf);
+            if (EFI_ERROR(persist_transition(meta_bio, &active_copy, &meta, io_buf))) {
+                puts_ascii("[PLEXOR-UEFI] RECOVERY REQUIRED: rollback not persisted\n");
+                bs->FreePool(io_buf);
+                return EFI_LOAD_ERROR;
             }
         } else {
             puts_ascii("[PLEXOR-UEFI] WARNING: Failed to arm i6300esb watchdog on confirmed boot\n");

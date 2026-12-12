@@ -288,7 +288,11 @@ console: disk-ota bundles tools console-ui
 console-dev: disk-ota bundles tools host/console/node_modules/.installed
 	CONSOLE_PORT=$(CONSOLE_PORT) VITE_PORT=$(VITE_PORT) bash host/console/dev.sh
 
-smoke: disk-hang disk-good disk-ota bundles
+$(BUILD)/uefi-meta-test: tests/uefi_meta_test.c uefi/bootx64.c uefi/efi_min.h include/plexor_meta.h | $(BUILD)
+	clang -std=c11 -Wall -Wextra -Werror -fno-builtin -Iinclude $< -o $@
+
+smoke: disk-hang disk-good disk-ota bundles $(BUILD)/uefi-meta-test
+	$(BUILD)/uefi-meta-test
 	python3 tests/smoke_test.py
 
 clean:

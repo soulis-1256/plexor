@@ -906,6 +906,31 @@ def test_12_pending_trial_is_immutable() -> None:
         stop_qemu(proc, vars_copy)
 
 
+def test_13_torn_metadata() -> None:
+    print("\n=== TEST 13: Recover one torn record, refuse two invalid records ===")
+    disk = os.path.join(BUILD, "test13-meta.img")
+    shutil.copyfile(os.path.join(BUILD, "plexor-disk-good.img"), disk)
+    meta_guid = uuid.UUID("504C5852-4D45-5441-5041-525400000002").bytes_le
+    base, _ = find_gpt_part_range(disk, meta_guid)
+    subprocess.run([META_TOOL, "trial", disk, "B", "1", "8"], check=True)
+    # Tear the newest record's CRC, then the remaining confirmed record.
+    for copy in (1, 0):
+        with open(disk, "r+b") as f:
+            pos = base + copy * 4096 + 124
+            f.seek(pos)
+            original = f.read(1)[0]
+            f.seek(pos)
+            f.write(bytes([original ^ 1]))
+        if copy == 1:
+            log = run_qemu_until(disk, ["copy1=BAD", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"], 35)
+            assert "Chainloading raw GPT partition IFS_B" not in log
+        else:
+            log = run_qemu_until(disk, ["RECOVERY REQUIRED: no valid boot metadata"], 35,
+                                 hold_after_sec=1, forbid_after="Chainloading raw GPT partition")
+            assert "Chainloading raw GPT partition" not in log
+    print("  PASS: Recovered A from a single valid copy, refused to guess with neither valid")
+
+
 def main() -> int:
     try:
         test_1_healthy_slot_a()
@@ -920,7 +945,8 @@ def main() -> int:
         test_10_live_ota_healthcheck_fail_wdt_rollback()
         test_11_live_ota_a_to_b_to_a_roundtrip()
         test_12_pending_trial_is_immutable()
-        print("\nALL 12 LIVE QEMU VERIFICATION TESTS PASSED!")
+        test_13_torn_metadata()
+        print("\nALL 13 LIVE QEMU VERIFICATION TESTS PASSED!")
         return 0
     except Exception as exc:
         print(f"\nTEST FAILED: {exc}", file=sys.stderr)

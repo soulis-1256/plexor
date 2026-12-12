@@ -117,7 +117,7 @@ All partitions are 1 MiB aligned on a standard GPT disk (512-byte sectors) with 
 - Carries slot state (`active_slot`, `pending_slot`, `state`, `tries_left`), hardware watchdog timeout & attribution (`wdt_timeout_sec`, `rollback_count`, `last_boot_flags`), per-slot SHA-256 digests, anti-downgrade epochs (`min_epoch`, `slot_a_epoch`, `slot_b_epoch`), and exact raw IFS payload lengths (`slot_a_ifs_size`, `slot_b_ifs_size`).
 - Validated by `magic == 0x52584C50` (`"PLXR"`), `version == 1`, strict bounds (`slot <= 1`, `state <= 2`), monotonic `uint64_t seq`, and IEEE 802.3 `crc32`.
 - **Read rule:** Validate both copies. If both pass CRC32, select the copy with the higher `seq`. If one copy is corrupt (e.g., mid-write power loss), seamlessly fall back to the surviving valid copy.
-- **Write rule:** Increment `seq = current.seq + 1`, recompute `crc32`, and write **strictly to the older/inactive copy** (`target_copy = 1 - current_copy`), followed by `FlushBlocks()` (UEFI) or `fsync()` (QNX). The previously authoritative copy is never overwritten in place.
+- **Write rule:** Increment `seq = current.seq + 1`, recompute `crc32`, and write **strictly to the older/inactive copy** (`target_copy = 1 - current_copy`), followed by `FlushBlocks()` (UEFI) or `fsync()` (QNX). The previously authoritative copy is never overwritten in place. UEFI reads back each transition after flushing and requires an exact match before booting. If either record cannot be read, neither passes validation, or persistence fails, the switcher stops and returns to firmware for recovery. A readable record with a bad CRC can still be discarded safely.
 
 ### State Transitions
 
