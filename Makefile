@@ -285,7 +285,7 @@ host/console/node_modules/.installed: host/console/package.json host/console/bun
 	    cmp -s host/console/bun.lock /opt/console-deps/bun.lock; then \
 	    rm -rf host/console/node_modules && cp -rP --preserve=mode /opt/console-deps/node_modules host/console/node_modules; \
 	else \
-	    cd host/console && bun install --frozen-lockfile; \
+	    (cd host/console && bun install --frozen-lockfile); \
 	fi && touch $@
 
 console-ui: $(BUILD)/console-dist/index.html
