@@ -44,7 +44,7 @@ exec qemu-system-x86_64 \
     -drive "if=pflash,format=raw,file=${OVMF_VARS_LOCAL}" \
     -drive "file=${DISK},format=raw,if=none,id=disk0" \
     -device "ide-hd,drive=disk0,bus=ide.0" \
-    -netdev "user,id=net0,hostfwd=tcp::2222-:22,hostfwd=tcp::8080-:8080" \
+    -netdev "user,id=net0,hostfwd=tcp::8080-:8080" \
     -device "virtio-net-pci,netdev=net0" \
     -object "rng-random,filename=/dev/urandom,id=rng0" \
     -device "virtio-rng-pci,rng=rng0" \

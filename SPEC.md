@@ -158,6 +158,10 @@ All partitions are 1 MiB aligned on a standard GPT disk (512-byte sectors) with 
 - **Dead-on-arrival IFS / kernel panic / boot hang / broken services:** Hardware `i6300esb` watchdog armed in UEFI hard-resets the machine; UEFI exhausts `tries_left` and automatically boots the previous confirmed slot.
 - **Downgrade (rollback) attacks:** Monotonic minimum build/epoch version enforced inside `PLEXOR_META` before staging any bundle.
 
+### Network and deployment boundary
+
+The console and guest HTTP controls are for an isolated development machine. Docker publishes them only on host loopback. A bundle signature authorizes image content. HTTP itself does not authenticate callers, including reboot and fault-injection requests. Deployments must isolate these controls or put them behind authenticated transport. Each interactive `make run-*` launch starts from a copy of the factory disk. A reboot within that session preserves its changes.
+
 ### Explicitly Out of Scope (Not Claimed)
 - Physical corruption or replacement of host UEFI firmware (`OVMF` / SPI flash) or `BOOTX64.EFI` on the ESP (Plexor never writes to the ESP during updates).
 - Hardware failure of the underlying storage medium (SSD/eMMC death) or physical JTAG/DMA attacks.

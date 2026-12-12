@@ -24,21 +24,26 @@ VERIFY_SRCS  := qnx/verify/plexor_verify.c
 
 CONSOLE_PORT ?= 3000
 VITE_PORT    ?= 5173
+OTA_PORT     ?= 8080
 
 ifneq ($(PLEXOR_IN_DOCKER),1)
 
 # --- Host-side entrypoints (automatically dispatched into Docker) ---
 
-all uefi tools dev-keys qnx-wdt qnx-agent qnx-verify ifs bundles disk-hang disk-good disk-ota run-hang run-good run-ota console-ui smoke:
+all uefi tools dev-keys qnx-wdt qnx-agent qnx-verify ifs bundles disk-hang disk-good disk-ota run-hang run-good console-ui smoke:
 	@PLEXOR_DOCKER_NAME="plexor-$@-$$$$" ./tools/docker-dev.sh "make $@"
 
+run-ota:
+	@PLEXOR_DOCKER_NAME="plexor-ota-$$$$" PLEXOR_DOCKER_PORTS="127.0.0.1:$(OTA_PORT):8080" \
+	    ./tools/docker-dev.sh "make run-ota"
+
 console:
-	@rc=0; PLEXOR_DOCKER_NAME="plexor-console-$$$$" PLEXOR_DOCKER_PORTS="$(CONSOLE_PORT):$(CONSOLE_PORT)" \
+	@rc=0; PLEXOR_DOCKER_NAME="plexor-console-$$$$" PLEXOR_DOCKER_PORTS="127.0.0.1:$(CONSOLE_PORT):$(CONSOLE_PORT)" \
 	    ./tools/docker-dev.sh "make console CONSOLE_PORT=$(CONSOLE_PORT)" || rc=$$?; \
 	    [ "$$rc" -eq 0 ] || [ "$$rc" -eq 130 ] || exit "$$rc"
 
 console-dev:
-	@rc=0; PLEXOR_DOCKER_NAME="plexor-console-dev-$$$$" PLEXOR_DOCKER_PORTS="$(CONSOLE_PORT):$(CONSOLE_PORT) $(VITE_PORT):$(VITE_PORT)" \
+	@rc=0; PLEXOR_DOCKER_NAME="plexor-console-dev-$$$$" PLEXOR_DOCKER_PORTS="127.0.0.1:$(CONSOLE_PORT):$(CONSOLE_PORT) 127.0.0.1:$(VITE_PORT):$(VITE_PORT)" \
 	    ./tools/docker-dev.sh "make console-dev CONSOLE_PORT=$(CONSOLE_PORT) VITE_PORT=$(VITE_PORT)" || rc=$$?; \
 	    [ "$$rc" -eq 0 ] || [ "$$rc" -eq 130 ] || exit "$$rc"
 
@@ -259,13 +264,18 @@ $(BUILD)/plexor-disk-ota.img: $(BUILD)/esp.img $(BUILD)/plexor-meta \
 	    --out $@
 
 run-hang: disk-hang
-	./tools/run_qemu.sh $(BUILD)/plexor-disk-hang.img
+	cp $(BUILD)/plexor-disk-hang.img $(BUILD)/run-hang.img
+	$(BUILD)/plexor-meta trial $(BUILD)/run-hang.img B 1 8
+	./tools/run_qemu.sh $(BUILD)/run-hang.img
 
 run-good: disk-good
-	./tools/run_qemu.sh $(BUILD)/plexor-disk-good.img
+	cp $(BUILD)/plexor-disk-good.img $(BUILD)/run-good.img
+	$(BUILD)/plexor-meta trial $(BUILD)/run-good.img B 1 8
+	./tools/run_qemu.sh $(BUILD)/run-good.img
 
 run-ota: disk-ota bundles
-	./tools/run_qemu.sh $(BUILD)/plexor-disk-ota.img
+	cp $(BUILD)/plexor-disk-ota.img $(BUILD)/run-ota.img
+	./tools/run_qemu.sh $(BUILD)/run-ota.img
 
 # 9. SolidJS Mission Control Web Console (Bun 1.4.5, pre-baked offline deps in /opt/console-deps)
 CONSOLE_UI_SRCS := $(shell find host/console/src host/console/index.html host/console/package.json host/console/bun.lock host/console/vite.config.ts host/console/tsconfig.json 2>/dev/null)
