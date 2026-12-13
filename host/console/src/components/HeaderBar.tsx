@@ -52,17 +52,17 @@ export function HeaderBar(props: HeaderBarProps) {
         </span>
       </div>
 
-      <div class="mast-right">
+      <div class="mast-center">
         <span
-          class="mast-target mono"
-          title="Reference target emulated locally on QEMU Q35 with OVMF UEFI and Intel i6300esb PCI watchdog"
+          class="mast-target mono tip-below"
+          data-tooltip="Reference target emulated locally on QEMU Q35 with OVMF UEFI and an Intel i6300esb PCI watchdog."
         >
           QEMU Q35 · OVMF · i6300esb
         </span>
 
         <label
-          class="native-toggle mast-pace"
-          title="Pace live OTA transfers so you can watch each phase in real time — turn off for unthrottled wire speed"
+          class="native-toggle mast-pace tip-below"
+          data-tooltip="Paces live OTA writes so you can watch each phase in real time. Turn off for unthrottled wire speed."
         >
           <input
             type="checkbox"
@@ -73,7 +73,9 @@ export function HeaderBar(props: HeaderBarProps) {
           <span class="toggle-track" aria-hidden="true" />
           <span>Paced</span>
         </label>
+      </div>
 
+      <div class="mast-right">
         <div class="mast-status" title="Live QEMU QNX target state">
           <span class={`sig-dot dot-${statusInfo().tone}`} />
           <span>{statusInfo().label}</span>
