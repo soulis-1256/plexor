@@ -259,7 +259,7 @@ select:focus-visible {
 
 .editorial-main {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) 196px;
+  grid-template-rows: minmax(0, 1fr) 172px;
   min-height: 0;
   overflow: hidden;
 }
@@ -295,6 +295,13 @@ select:focus-visible {
   gap: 10px;
 }
 
+.mast-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--subtle-line);
+  flex-shrink: 0;
+}
+
 .mast-name {
   display: inline-flex;
   align-items: center;
@@ -316,14 +323,6 @@ select:focus-visible {
   flex-shrink: 0;
 }
 
-.mast-thesis {
-  font-size: 13px;
-  color: var(--mut);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .mast-right {
   flex: 1 1 0;
   display: flex;
@@ -337,39 +336,44 @@ select:focus-visible {
   display: inline-flex;
   align-items: center;
   height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--subtle-line);
-  background: color-mix(in srgb, var(--ink) 3%, transparent);
-  font-size: 11.5px;
+  padding: 0 4px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.02em;
   color: var(--mut);
   white-space: nowrap;
   flex-shrink: 0;
   cursor: default;
+  transition: color 130ms ease;
 }
 
-.mast-pace {
+.mast-target:hover {
+  color: var(--ink);
+}
+
+.ui-switch.mast-pace {
   height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--subtle-line);
-  background: color-mix(in srgb, var(--ink) 3%, transparent);
-  font-size: 12px;
-  font-weight: 500;
+  padding: 0 8px;
   flex-shrink: 0;
 }
 
-.tip-below {
-  position: relative;
+.ui-switch.mast-pace:hover {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
 }
 
-.tip-below[data-tooltip]::after {
+/* Shared Tooltip primitive (Tooltip.tsx) */
+.ui-tip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.ui-tip[data-tooltip]::after {
   content: attr(data-tooltip);
   position: absolute;
-  top: calc(100% + 10px);
-  left: 50%;
   width: max-content;
-  max-width: 300px;
+  max-width: 310px;
   padding: 9px 13px;
   border-radius: 0;
   background: var(--tooltip-bg);
@@ -383,16 +387,41 @@ select:focus-visible {
   text-align: left;
   pointer-events: none;
   opacity: 0;
-  transform: translate(-50%, -4px);
+  transform: translate(var(--tip-tx, 0), var(--tip-ty, 0));
   transition: opacity 150ms ease 0ms, transform 150ms ease 0ms;
-  z-index: 50;
+  z-index: 60;
 }
 
-.tip-below[data-tooltip]:hover::after,
-.tip-below[data-tooltip]:focus-within::after {
+.ui-tip-top[data-tooltip]::after {
+  bottom: calc(100% + 10px);
+  --tip-ty: 4px;
+}
+
+.ui-tip-bottom[data-tooltip]::after {
+  top: calc(100% + 10px);
+  --tip-ty: -4px;
+}
+
+.ui-tip-start[data-tooltip]::after {
+  left: 0;
+  --tip-tx: 0;
+}
+
+.ui-tip-center[data-tooltip]::after {
+  left: 50%;
+  --tip-tx: -50%;
+}
+
+.ui-tip-end[data-tooltip]::after {
+  right: 0;
+  --tip-tx: 0;
+}
+
+.ui-tip[data-tooltip]:hover::after,
+.ui-tip[data-tooltip]:has(:focus-visible)::after {
   opacity: 1;
-  transform: translate(-50%, 0);
-  transition-delay: 220ms;
+  transform: translate(var(--tip-tx, 0), 0);
+  transition-delay: 240ms;
 }
 
 .mast-status {
@@ -1428,7 +1457,7 @@ select:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  height: 196px;
+  height: 172px;
   padding: 16px clamp(20px, 3vw, 44px) 18px;
   border-top: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
   background: var(--deck-bg);
@@ -1441,15 +1470,12 @@ select:focus-visible {
   justify-content: space-between;
   gap: 16px;
   flex-shrink: 0;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--subtle-line);
 }
 
 .step-tabs {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-left: -12px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -1523,12 +1549,48 @@ select:focus-visible {
   opacity: 0.62;
 }
 
-.deck-progress {
-  font-size: 13px;
-  font-weight: 500;
-  color: color-mix(in srgb, var(--ink) 74%, var(--mut));
-  white-space: nowrap;
+.deck-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
+}
+
+.deck-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--mut);
+  font: 600 13px var(--font-sans);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.deck-nav-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+
+.deck-nav-btn:disabled {
+  opacity: 0.32;
+}
+
+.deck-nav-btn.is-ready {
+  background: var(--acc);
+  color: var(--on-acc);
+}
+
+.deck-nav-btn.is-ready:hover:not(:disabled) {
+  background: var(--acc);
+  color: var(--on-acc);
+  filter: brightness(1.08);
 }
 
 .deck-main-row {
@@ -1540,14 +1602,13 @@ select:focus-visible {
   gap: clamp(24px, 3.5vw, 48px);
 }
 
-/* Top-anchored copy column prevents vertical title jump between 2-line and 3-line briefs */
 .deck-copy {
   flex: 1;
   min-width: 0;
   max-width: 820px;
-  align-self: flex-start;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 5px;
 }
 
@@ -1611,53 +1672,12 @@ select:focus-visible {
   font-weight: 500;
 }
 
-.watch-tag {
-  font-weight: 600;
-  color: var(--ink);
-  opacity: 0.78;
-  flex-shrink: 0;
-}
-
 /* Naturally sized action cluster on the right (never awkwardly stretched across half the screen) */
 .deck-actions {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
-}
-
-.cta-tip-wrap {
-  position: relative;
-  display: inline-flex;
-}
-
-.cta-tip-wrap[data-tooltip]::after {
-  content: attr(data-tooltip);
-  position: absolute;
-  bottom: calc(100% + 10px);
-  right: 0;
-  width: max-content;
-  max-width: 320px;
-  padding: 9px 13px;
-  border-radius: 0;
-  background: var(--tooltip-bg);
-  color: var(--tooltip-ink);
-  border: 1px solid var(--subtle-line);
-  box-shadow: var(--toast-shadow);
-  font: 500 13px/1.42 var(--font-sans);
-  white-space: normal;
-  pointer-events: none;
-  opacity: 0;
-  transform: translateY(4px);
-  transition: opacity 150ms ease 0ms, transform 150ms ease 0ms;
-  z-index: 34;
-}
-
-.cta-tip-wrap[data-tooltip]:hover::after,
-.cta-tip-wrap[data-tooltip]:focus-within::after {
-  opacity: 1;
-  transform: translateY(0);
-  transition-delay: 260ms;
 }
 
 .cta-btn {
@@ -1722,29 +1742,6 @@ select:focus-visible {
 
 .cta-tonal:hover:not(:disabled) {
   background: color-mix(in srgb, var(--ink) 17%, transparent);
-}
-
-.cta-next {
-  background: var(--acc);
-  color: var(--on-acc);
-  padding: 0 20px;
-}
-
-.cta-next:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-
-.cta-next-muted {
-  background: transparent;
-  color: color-mix(in srgb, var(--ink) 80%, var(--mut));
-  border: 1px solid var(--subtle-line);
-  padding: 0 18px;
-}
-
-.cta-next-muted:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
-  color: var(--ink);
-  border-color: color-mix(in srgb, var(--ink) 26%, transparent);
 }
 
 .cta-tonal.is-verified {
@@ -1921,26 +1918,27 @@ select:focus-visible {
   font-weight: 600;
 }
 
-/* Sharp industrial toggle switch */
-.native-toggle {
+/* Shared Switch primitive (Switch.tsx) */
+.ui-switch {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   font-size: 12.5px;
+  font-weight: 500;
   color: var(--mut);
   cursor: pointer;
   user-select: none;
   padding: 2px 4px;
-  transition: color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
-.native-toggle:hover,
-.native-toggle:has(.toggle-input:checked) {
+.ui-switch:hover,
+.ui-switch:has(.ui-switch-input:checked) {
   color: var(--ink);
 }
 
-.toggle-input {
+.ui-switch-input {
   position: absolute;
   opacity: 0;
   width: 1px;
@@ -1948,10 +1946,10 @@ select:focus-visible {
   pointer-events: none;
 }
 
-.toggle-track {
+.ui-switch-track {
   position: relative;
-  width: 30px;
-  height: 16px;
+  width: 24px;
+  height: 13px;
   border-radius: 0;
   background: var(--tab-track-bg);
   border: 1px solid var(--hair);
@@ -1959,29 +1957,29 @@ select:focus-visible {
   transition: background-color 160ms ease, border-color 160ms ease;
 }
 
-.toggle-track::after {
+.ui-switch-track::after {
   content: '';
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 10px;
-  height: 10px;
+  width: 7px;
+  height: 7px;
   border-radius: 0;
   background: var(--mut);
   transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease;
 }
 
-.toggle-input:checked + .toggle-track {
+.ui-switch-input:checked + .ui-switch-track {
   background: var(--acc);
   border-color: var(--acc);
 }
 
-.toggle-input:checked + .toggle-track::after {
-  transform: translateX(14px);
+.ui-switch-input:checked + .ui-switch-track::after {
+  transform: translateX(11px);
   background: var(--on-acc);
 }
 
-.toggle-input:focus-visible + .toggle-track {
+.ui-switch-input:focus-visible + .ui-switch-track {
   outline: 2px solid var(--acc);
   outline-offset: 2px;
 }
@@ -2280,12 +2278,6 @@ select:focus-visible {
 /* ==========================================================================
    RESPONSIVE FALLBACK (< 1040px)
    ========================================================================== */
-
-@media (max-width: 1360px) {
-  .mast-thesis {
-    display: none;
-  }
-}
 
 @media (max-width: 1040px) {
   .editorial-shell,

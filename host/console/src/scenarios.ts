@@ -8,7 +8,6 @@ export interface ScenarioSpec {
   tabLabel: string;
   title: string;
   whatItTests: string;
-  whatToWatch: string;
   nextId: ScenarioId | null;
 }
 
@@ -19,9 +18,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     tabLabel: 'Update',
     title: 'Safe OS Update',
     whatItTests:
-      'Streams a signed QNX release strictly into the inactive Standby slot, reboots into it under the hardware watchdog, verifies system health, and commits the swap.',
-    whatToWatch:
-      'Watch the running slot stay at 0 MiB while the spare slot fills, then "Boots from here" moves cleanly over.',
+      'Streams a signed QNX release strictly into the spare slot while the running slot stays at 0 MiB, boots it under the hardware watchdog, verifies health, and commits.',
     nextId: '02_security',
   },
   {
@@ -30,9 +27,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     tabLabel: 'Security',
     title: 'Tamper & Downgrade Gate',
     whatItTests:
-      'Sends a tampered update with a forged Ed25519 signature and an older v1 release. Plexor verifies both from the 256-byte header before touching disk.',
-    whatToWatch:
-      'Both attacks trigger HTTP 403 / 409 stamps immediately while both OS slots stay at 0 MiB written.',
+      'Sends a forged Ed25519 signature and an older v1 release. Plexor rejects both from the 256-byte header (HTTP 403 / 409) with 0 MiB written to disk.',
     nextId: '03_hang',
   },
   {
@@ -41,9 +36,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     tabLabel: 'Hang',
     title: 'Early Boot Rollback',
     whatItTests:
-      'Deploys a signed QNX image that deliberately stalls during startup. Because UEFI armed the hardware watchdog before starting QNX, the timer resets the machine automatically.',
-    whatToWatch:
-      'Watch the hardware watchdog count down to zero, reset the VM, and snap "Boots from here" back to the working slot.',
+      'Deploys a signed QNX image that stalls during early startup. The UEFI-armed hardware watchdog counts down, resets the machine, and restores the confirmed slot.',
     nextId: '04_selftest',
   },
   {
@@ -52,9 +45,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     tabLabel: 'Self-Test',
     title: 'Failed Self-Test Rollback',
     whatItTests:
-      'Deploys a full bootable OS whose post-boot app self-test fails. The one-shot verifier vetoes commit and leaves the watchdog armed to force automatic rollback.',
-    whatToWatch:
-      'QNX boots up, fails its self-test in the ledger, vetoes commit, and rolls straight back via the watchdog.',
+      'Deploys a bootable OS whose post-boot app self-test fails. The one-shot verifier vetoes commit and leaves the watchdog armed to trigger automatic rollback.',
     nextId: '05_powercut',
   },
   {
@@ -63,9 +54,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     tabLabel: 'Power Cut',
     title: 'Mid-Update Power Cut',
     whatItTests:
-      'Starts streaming a new OS into the Standby slot and cuts VM power abruptly 14 MiB in. Cold boot checks that the original slot, version and boot record stayed the same.',
-    whatToWatch:
-      'The red cut line stays isolated inside the spare slot; Cold Boot brings QNX straight back on the intact running slot.',
+      'Cuts VM power abruptly 14 MiB into writing the spare slot. Power back on to confirm the running slot, version, and boot record stayed untouched.',
     nextId: null,
   },
 ];

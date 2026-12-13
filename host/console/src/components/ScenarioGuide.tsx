@@ -1,6 +1,7 @@
 import { For, Show } from 'solid-js';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   Check,
   CheckCircle2,
@@ -23,6 +24,7 @@ import {
   type ScenarioSpec,
 } from '../scenarios';
 import type { ConsoleSnapshot } from '../types';
+import { Tooltip } from './Tooltip';
 
 interface ScenarioGuideProps {
   state: ConsoleSnapshot;
@@ -61,9 +63,6 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
 
   const currentOutcome = () => props.outcomes[props.selectedId] ?? null;
 
-  const completedCount = () =>
-    SCENARIOS.reduce((acc, s) => acc + (props.completedIds[s.id] ? 1 : 0), 0);
-
   const liveButtonLabel = (): string => {
     const run = props.activeRun;
     if (!run) return 'Running…';
@@ -81,10 +80,10 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
   };
 
   const inlineCue = (): {
-    tone: 'idle' | 'running' | 'ok' | 'warn' | 'danger';
-    icon: 'none' | 'spin' | 'power' | 'ok' | 'warn';
+    tone: 'running' | 'ok' | 'warn' | 'danger';
+    icon: 'spin' | 'power' | 'ok' | 'warn';
     text: string;
-  } => {
+  } | null => {
     const run = props.activeRun;
     if (run && run.scenarioId === props.selectedId) {
       const p = phase();
@@ -136,7 +135,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
       };
     }
 
-    return { tone: 'idle', icon: 'none', text: selected().whatToWatch };
+    return null;
   };
 
   const commonDisabledReason = (): string | undefined => {
@@ -172,10 +171,16 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
     return undefined;
   };
 
+  const selectedIndex = () => SCENARIOS.findIndex((s) => s.id === props.selectedId);
+
+  const prevSpec = (): ScenarioSpec | null => {
+    const idx = selectedIndex();
+    return idx > 0 ? SCENARIOS[idx - 1] : null;
+  };
+
   const nextSpec = (): ScenarioSpec | null => {
-    const nextId = selected().nextId;
-    if (!nextId) return null;
-    return SCENARIOS.find((s) => s.id === nextId) ?? null;
+    const idx = selectedIndex();
+    return idx >= 0 && idx < SCENARIOS.length - 1 ? SCENARIOS[idx + 1] : null;
   };
 
   return (
@@ -208,35 +213,60 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
           </For>
         </nav>
 
-        <span class="deck-progress mono">
-          {completedCount()} / 5 verified
-        </span>
+        <div class="deck-nav" aria-label="Step navigation">
+          <button
+            type="button"
+            class="deck-nav-btn"
+            disabled={!prevSpec()}
+            onClick={() => {
+              const p = prevSpec();
+              if (p) props.onSelect(p.id);
+            }}
+          >
+            <ArrowLeft size={14} />
+            <span>Back</span>
+          </button>
+          <button
+            type="button"
+            class={`deck-nav-btn ${nextSpec() && Boolean(props.completedIds[selected().id]) ? 'is-ready' : ''}`}
+            disabled={!nextSpec()}
+            onClick={() => {
+              const n = nextSpec();
+              if (n) props.onSelect(n.id);
+            }}
+          >
+            <span>Next</span>
+            <ArrowRight size={14} />
+          </button>
+        </div>
       </div>
 
-      {/* Row 2: Unified narrative + inline cue/verdict (left) & compact semantic actions (right) */}
+      {/* Row 2: Narrative + live status/verdict (left) & actions (right) */}
       <div class="deck-main-row">
         <div class="deck-copy">
           <h2 class="brief-title">{selected().title}</h2>
           <p class="brief-desc">{selected().whatItTests}</p>
-          <p class={`deck-cue cue-${inlineCue().tone}`} aria-live="polite">
-            {inlineCue().icon === 'spin' ? (
-              <Loader2 size={13} class="cue-icon spin" />
-            ) : inlineCue().icon === 'power' ? (
-              <ZapOff size={13} class="cue-icon" />
-            ) : inlineCue().icon === 'ok' ? (
-              <CheckCircle2 size={13} class="cue-icon" />
-            ) : inlineCue().icon === 'warn' ? (
-              <AlertTriangle size={13} class="cue-icon" />
-            ) : (
-              <span class="watch-tag">Watch:</span>
+          <Show when={inlineCue()}>
+            {(cue) => (
+              <p class={`deck-cue cue-${cue().tone}`} aria-live="polite">
+                {cue().icon === 'spin' ? (
+                  <Loader2 size={14} class="cue-icon spin" />
+                ) : cue().icon === 'power' ? (
+                  <ZapOff size={14} class="cue-icon" />
+                ) : cue().icon === 'ok' ? (
+                  <CheckCircle2 size={14} class="cue-icon" />
+                ) : (
+                  <AlertTriangle size={14} class="cue-icon" />
+                )}
+                <span class="cue-text">{cue().text}</span>
+              </p>
             )}
-            <span class="cue-text">{inlineCue().text}</span>
-          </p>
+          </Show>
         </div>
 
         <div class="deck-actions">
           {selected().id === '01_update' && (
-            <span class="cta-tip-wrap" data-tooltip={safeUpdateTooltip()}>
+            <Tooltip placement="top" align="end" text={safeUpdateTooltip()}>
               <button
                 type="button"
                 class={`cta-btn cta-ok ${isRunningSelected() ? 'is-running' : ''}`}
@@ -252,12 +282,12 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                       : 'All Releases Installed'}
                 </span>
               </button>
-            </span>
+            </Tooltip>
           )}
 
           {selected().id === '02_security' && (
             <>
-              <span class="cta-tip-wrap" data-tooltip={commonDisabledReason()}>
+              <Tooltip placement="top" align="end" text={commonDisabledReason()}>
                 <button
                   type="button"
                   class={`cta-btn cta-warn ${props.securityChecks.forged ? 'is-verified' : ''}`}
@@ -267,8 +297,8 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                   {props.securityChecks.forged ? <CheckCircle2 size={14} /> : <ShieldAlert size={14} />}
                   <span>Forged Signature</span>
                 </button>
-              </span>
-              <span class="cta-tip-wrap" data-tooltip={downgradeTooltip()}>
+              </Tooltip>
+              <Tooltip placement="top" align="end" text={downgradeTooltip()}>
                 <button
                   type="button"
                   class={`cta-btn cta-tonal ${props.securityChecks.downgrade ? 'is-verified' : ''}`}
@@ -278,12 +308,12 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                   {props.securityChecks.downgrade ? <CheckCircle2 size={14} /> : <ShieldCheck size={14} />}
                   <span>Old v1 Downgrade</span>
                 </button>
-              </span>
+              </Tooltip>
             </>
           )}
 
           {selected().id === '03_hang' && (
-            <span class="cta-tip-wrap" data-tooltip={commonDisabledReason()}>
+            <Tooltip placement="top" align="end" text={commonDisabledReason()}>
               <button
                 type="button"
                 class={`cta-btn cta-danger ${isRunningSelected() ? 'is-running' : ''}`}
@@ -297,11 +327,11 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                     : `Deploy Stalled Boot → Slot ${standbySlot()}`}
                 </span>
               </button>
-            </span>
+            </Tooltip>
           )}
 
           {selected().id === '04_selftest' && (
-            <span class="cta-tip-wrap" data-tooltip={commonDisabledReason()}>
+            <Tooltip placement="top" align="end" text={commonDisabledReason()}>
               <button
                 type="button"
                 class={`cta-btn cta-danger ${isRunningSelected() ? 'is-running' : ''}`}
@@ -315,7 +345,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                     : `Deploy Broken Self-Test → Slot ${standbySlot()}`}
                 </span>
               </button>
-            </span>
+            </Tooltip>
           )}
 
           {selected().id === '05_powercut' &&
@@ -330,7 +360,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                 <span>Power Back On</span>
               </button>
             ) : (
-              <span class="cta-tip-wrap" data-tooltip={commonDisabledReason()}>
+              <Tooltip placement="top" align="end" text={commonDisabledReason()}>
                 <button
                   type="button"
                   class={`cta-btn cta-danger ${isRunningSelected() ? 'is-running' : ''}`}
@@ -344,24 +374,8 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                       : `Flash Slot ${standbySlot()} & Pull Plug`}
                   </span>
                 </button>
-              </span>
+              </Tooltip>
             ))}
-
-          <Show when={!isRunningSelected() && nextSpec()}>
-            {(next) => {
-              const isDone = () => Boolean(props.completedIds[selected().id]);
-              return (
-                <button
-                  type="button"
-                  class={`cta-btn ${isDone() ? 'cta-next' : 'cta-next-muted'}`}
-                  onClick={() => props.onSelect(next().id)}
-                >
-                  <span>Next: {next().tabLabel}</span>
-                  <ArrowRight size={15} />
-                </button>
-              );
-            }}
-          </Show>
         </div>
       </div>
     </section>

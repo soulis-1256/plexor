@@ -2,6 +2,7 @@ import { For, Show, createEffect, createSignal, onCleanup, onMount } from 'solid
 import { Check, Trash2, Upload, X } from 'lucide-solid';
 import { formatHex32 } from '../api';
 import type { ConsoleSnapshot, MetaCopy, SerialLine } from '../types';
+import { Switch } from './Switch';
 
 interface InspectorDrawerProps {
   open: boolean;
@@ -184,16 +185,11 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                 ))}
               </div>
               <div class="serial-tools">
-                <label class="native-toggle">
-                  <input
-                    type="checkbox"
-                    class="toggle-input"
-                    checked={autoScroll()}
-                    onChange={(e) => setAutoScroll(e.currentTarget.checked)}
-                  />
-                  <span class="toggle-track" aria-hidden="true" />
-                  <span>Follow</span>
-                </label>
+                <Switch
+                  checked={autoScroll()}
+                  onChange={setAutoScroll}
+                  label="Follow"
+                />
                 <button type="button" class="mini-btn" onClick={props.onClearSerial}>
                   <Trash2 size={12} />
                   <span>Clear</span>
@@ -368,16 +364,11 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
                     <Upload size={14} />
                     <span>Choose .pxb File</span>
                   </button>
-                  <label class="native-toggle">
-                    <input
-                      type="checkbox"
-                      class="toggle-input"
-                      checked={uploadReboot()}
-                      onChange={(e) => setUploadReboot(e.currentTarget.checked)}
-                    />
-                    <span class="toggle-track" aria-hidden="true" />
-                    <span>Reboot after staging</span>
-                  </label>
+                  <Switch
+                    checked={uploadReboot()}
+                    onChange={setUploadReboot}
+                    label="Reboot after staging"
+                  />
                 </div>
                 <Show when={uploadMsg()}>
                   <div class="upload-msg">{uploadMsg()}</div>

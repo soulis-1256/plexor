@@ -1,6 +1,8 @@
 import { Power, RefreshCw, RotateCcw, Terminal } from 'lucide-solid';
 import { deriveConsolePhase } from '../scenarios';
 import type { ConsoleSnapshot } from '../types';
+import { Switch } from './Switch';
+import { Tooltip } from './Tooltip';
 
 interface HeaderBarProps {
   state: ConsoleSnapshot;
@@ -47,72 +49,88 @@ export function HeaderBar(props: HeaderBarProps) {
     <header class="masthead">
       <div class="mast-left">
         <b class="mast-name">Plexor</b>
-        <span class="mast-thesis">
-          Two full OS slots. Updates only ever write to the spare one.
-        </span>
       </div>
 
       <div class="mast-center">
-        <span
-          class="mast-target mono tip-below"
-          data-tooltip="Reference target emulated locally on QEMU Q35 with OVMF UEFI and an Intel i6300esb PCI watchdog."
+        <Tooltip
+          placement="bottom"
+          align="center"
+          text="Reference target emulated locally on QEMU Q35 with OVMF UEFI and an Intel i6300esb PCI watchdog."
         >
-          QEMU Q35 · OVMF · i6300esb
-        </span>
+          <span class="mast-target mono">QEMU Q35 · OVMF · i6300esb</span>
+        </Tooltip>
 
-        <label
-          class="native-toggle mast-pace tip-below"
-          data-tooltip="Paces live OTA writes so you can watch each phase in real time. Turn off for unthrottled wire speed."
+        <span class="mast-sep" aria-hidden="true" />
+
+        <Tooltip
+          placement="bottom"
+          align="center"
+          text="Paces live OTA writes so you can watch each phase in real time. Turn off for unthrottled wire speed."
         >
-          <input
-            type="checkbox"
-            class="toggle-input"
+          <Switch
+            class="mast-pace"
             checked={props.paceDemo}
-            onChange={(e) => props.onTogglePace(e.currentTarget.checked)}
+            onChange={props.onTogglePace}
+            label="Paced"
           />
-          <span class="toggle-track" aria-hidden="true" />
-          <span>Paced</span>
-        </label>
+        </Tooltip>
       </div>
 
       <div class="mast-right">
-        <div class="mast-status" title="Live QEMU QNX target state">
-          <span class={`sig-dot dot-${statusInfo().tone}`} />
-          <span>{statusInfo().label}</span>
-        </div>
+        <Tooltip placement="bottom" align="center" text="Current QNX target state">
+          <div class="mast-status">
+            <span class={`sig-dot dot-${statusInfo().tone}`} />
+            <span>{statusInfo().label}</span>
+          </div>
+        </Tooltip>
 
-        <button
-          type="button"
-          class="mast-btn mast-btn-power"
-          disabled={props.busy || (!isOffOrCut() && !isOnline())}
-          onClick={() => (isOffOrCut() ? props.onBoot() : props.onReboot())}
-          title={isOffOrCut() ? 'Cold-boot QNX target' : 'Clean reboot QNX target'}
+        <Tooltip
+          placement="bottom"
+          align="center"
+          text={isOffOrCut() ? 'Cold-boot QNX target' : 'Clean reboot QNX target'}
         >
-          {isOffOrCut() ? <Power size={13} /> : <RefreshCw size={13} />}
-          <span>{isOffOrCut() ? 'Power On' : 'Restart'}</span>
-        </button>
+          <button
+            type="button"
+            class="mast-btn mast-btn-power"
+            disabled={props.busy || (!isOffOrCut() && !isOnline())}
+            onClick={() => (isOffOrCut() ? props.onBoot() : props.onReboot())}
+          >
+            {isOffOrCut() ? <Power size={13} /> : <RefreshCw size={13} />}
+            <span>{isOffOrCut() ? 'Power On' : 'Restart'}</span>
+          </button>
+        </Tooltip>
 
-        <button
-          type="button"
-          class="mast-btn"
-          disabled={props.busy}
-          onClick={props.onResetDisk}
-          title="Restore clean v1 baseline disk and cold-boot Slot A"
+        <Tooltip
+          placement="bottom"
+          align="center"
+          text="Restore clean v1 disk and cold-boot Slot A"
         >
-          <RotateCcw size={13} />
-          <span>Reset</span>
-        </button>
+          <button
+            type="button"
+            class="mast-btn"
+            disabled={props.busy}
+            onClick={props.onResetDisk}
+          >
+            <RotateCcw size={13} />
+            <span>Reset</span>
+          </button>
+        </Tooltip>
 
-        <button
-          type="button"
-          class={`mast-btn mast-btn-inspector ${props.inspectorOpen ? 'is-open' : ''}`}
-          onClick={props.onToggleInspector}
-          title="Open Technical Inspector (Live UART Serial, GPT Metadata & Custom .pxb Upload)"
+        <Tooltip
+          placement="bottom"
+          align="end"
+          text="Serial output, boot metadata, and custom .pxb upload"
         >
-          <Terminal size={13} />
-          <span>Inspector</span>
-          <span class="mast-count">{props.serialCount}</span>
-        </button>
+          <button
+            type="button"
+            class={`mast-btn mast-btn-inspector ${props.inspectorOpen ? 'is-open' : ''}`}
+            onClick={props.onToggleInspector}
+          >
+            <Terminal size={13} />
+            <span>Inspector</span>
+            <span class="mast-count">{props.serialCount}</span>
+          </button>
+        </Tooltip>
       </div>
     </header>
   );
