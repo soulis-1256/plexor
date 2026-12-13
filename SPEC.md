@@ -1,4 +1,11 @@
-# Plexor — Technical Specification (`SPEC.md`)
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/plexor-mark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/plexor-mark-light.svg" />
+    <img src="assets/plexor-mark-light.svg" width="28" height="28" alt="" />
+  </picture>
+  &nbsp;Plexor — Technical Specification (<code>SPEC.md</code>)
+</h1>
 
 **System:** Plexor — Self-recovering A/B OS updates for QNX 8.0
 **Reference Platform:** QEMU Q35 (x86_64), OVMF UEFI, GPT, and emulated Intel 6300ESB PCI watchdog
@@ -36,7 +43,7 @@ The update service and verifier share the boot-record format with the UEFI switc
                                     │ Raw GPT PLEXOR_META + i6300esb PCI
 ┌───────────────────────────────────▼─────────────────────────────────────┐
 │ Early-Boot Firmware Layer (Hardware-Specific Adapter)                   │
-│  - Freestanding PE32+ UEFI Switcher (uefi/bootx64.c)                    │
+│  - Standalone PE32+ UEFI Switcher (uefi/bootx64.c)                      │
 │    1. Reads and clears i6300esb previous_reboot_flag                    │
 │    2. Validates both ping-pong PLEXOR_META copies (CRC32)               │
 │    3. Decrements trial attempts or rolls back to confirmed slot         │
@@ -61,7 +68,7 @@ The update service and verifier share the boot-record format with the UEFI switc
 │   └── plexor_bundle.h         # Signed .pxb bundle header ABI (Ed25519 + SHA-256)
 ├── uefi/
 │   ├── efi_min.h               # Minimal UEFI 2.x x86_64 ABI definitions (no external SDK)
-│   └── bootx64.c               # Freestanding UEFI slot switcher, raw IFS loader & early WDT arming
+│   └── bootx64.c               # Standalone UEFI slot switcher, raw IFS loader & early WDT arming
 ├── qnx/
 │   ├── libmeta/                # Shared GPT, metadata, and bundle crypto library (host & QNX)
 │   ├── wdt/                    # Hardware watchdog drivers (i6300esb) & plexor-wdt CLI

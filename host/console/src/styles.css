@@ -273,7 +273,7 @@ select:focus-visible {
 .mast-name {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   font-size: 16px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -282,12 +282,8 @@ select:focus-visible {
   flex-shrink: 0;
 }
 
-.mast-name::before {
-  content: '';
-  width: 9px;
-  height: 18px;
-  border-radius: 0;
-  background: var(--brand);
+.mast-mark {
+  display: block;
   flex-shrink: 0;
 }
 
@@ -995,14 +991,6 @@ select:focus-visible {
   padding: 2px 6px;
   white-space: nowrap;
   line-height: 1.25;
-}
-
-.bar-label em {
-  display: block;
-  font-style: normal;
-  font-weight: 400;
-  color: var(--mut);
-  font-size: 11.5px;
 }
 
 /* --- Row 2.2: Column-Aligned Watchdog + Slot A/B Write Counters + Rejection Stamps --- */

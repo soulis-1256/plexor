@@ -1,6 +1,7 @@
 import { Power, RefreshCw, RotateCcw, Terminal } from 'lucide-solid';
 import { deriveConsolePhase } from '../scenarios';
 import type { ConsoleSnapshot } from '../types';
+import { PlexorMark } from './PlexorMark';
 import { Switch } from './Switch';
 import { Tooltip } from './Tooltip';
 
@@ -45,7 +46,10 @@ export function HeaderBar(props: HeaderBarProps) {
   return (
     <header class="masthead">
       <div class="mast-left">
-        <b class="mast-name">Plexor</b>
+        <b class="mast-name">
+          <PlexorMark size={22} class="mast-mark" />
+          <span>Plexor</span>
+        </b>
       </div>
 
       <div class="mast-center">

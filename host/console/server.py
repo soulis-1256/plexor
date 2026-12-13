@@ -492,6 +492,7 @@ class MissionControlController:
         reason: str = "Manual power plug pull",
         event_title: str | None = None,
         event_detail: str | None = None,
+        disk_stain: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         with self._lock:
             proc = self._proc
@@ -513,6 +514,10 @@ class MissionControlController:
             self._target_status = None
             self._boot_pipeline["stage"] = "power_cut"
             self._boot_pipeline["wdt_armed"] = False
+            if disk_stain is not None:
+                self._disk_stain = disk_stain
+                self._transfer["active"] = False
+                self._transfer["phase"] = "power_cut"
             self._power_cut_count += 1
             self._last_transition_ts = now_hms()
             line = self._append_serial(f"console: power cut (SIGKILL pid={pid}, {reason})")
@@ -522,8 +527,7 @@ class MissionControlController:
                 event_detail or f"VM killed abruptly · last running Slot {running_slot}",
             )
 
-        if fresh_meta is None:
-            self._refresh_disk_meta()
+        self._refresh_disk_meta()
         self._broadcast("serial", {"line": line})
         self.broadcast_state()
 
@@ -812,18 +816,18 @@ class MissionControlController:
                 reason=f"Mid-flash SIGKILL while {phase} ({cut_mib:.2f} MiB written to Slot {target_slot})",
                 event_title=f"Power cut at {cut_mib:.1f} MiB",
                 event_detail=f"Power lost mid-write · running Slot {run_slot} untouched",
-            )
-            if not cut_res["ok"]:
-                raise RuntimeError(cut_res["error"])
-            with self._lock:
-                self._disk_stain = {
+                disk_stain={
                     "slot": target_slot,
                     "bytes_written": observed,
                     "total_bytes": int(self._transfer["total_bytes"]) or len(data),
                     "ifs_size": self._transfer["ifs_size"],
                     "root_size": self._transfer["root_size"],
                     "ts": now_hms(),
-                }
+                },
+            )
+            if not cut_res["ok"]:
+                raise RuntimeError(cut_res["error"])
+            with self._lock:
                 self._ota_pushing = False
                 self._transfer["active"] = False
                 self._transfer["phase"] = "power_cut"

@@ -1,4 +1,11 @@
-# Plexor
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/plexor-mark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/plexor-mark-light.svg" />
+    <img src="assets/plexor-mark-light.svg" width="28" height="28" alt="" />
+  </picture>
+  &nbsp;Plexor
+</h1>
 
 **Self-recovering A/B OS updates for QNX 8.0.**
 

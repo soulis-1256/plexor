@@ -767,10 +767,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
               <b>UEFI</b>
             </div>
             <div class="bar plain">
-              <span class="bar-label">
-                Bootloader
-                <em>Never written</em>
-              </span>
+              <span class="bar-label">Bootloader</span>
             </div>
           </div>
 
@@ -782,10 +779,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
               <b>/data</b>
             </div>
             <div class="bar plain">
-              <span class="bar-label">
-                Shared
-                <em>Kept on every update</em>
-              </span>
+              <span class="bar-label">Shared</span>
             </div>
           </div>
         </div>
