@@ -23,7 +23,7 @@ import {
   type ScenarioId,
   type ScenarioOutcome,
 } from './scenarios';
-import type { ConsoleSnapshot, RejectionStamp, SerialLine } from './types';
+import type { ConsoleSnapshot, SerialLine } from './types';
 
 const MAX_SERIAL_LINES = 1500;
 
@@ -112,13 +112,13 @@ export function App() {
     ...EMPTY_COMPLETED,
   });
   const [securityChecks, setSecurityChecks] = createSignal({ forged: false, downgrade: false });
-  const [rejectionStamps, setRejectionStamps] = createSignal<RejectionStamp[]>([]);
   const [activeRun, setActiveRun] = createSignal<ActiveRunState | null>(null);
   const [outcomes, setOutcomes] = createSignal<Partial<Record<ScenarioId, ScenarioOutcome>>>({});
 
-  const clearRejectionStamps = () => setRejectionStamps([]);
-  const addRejectionStamp = (stamp: RejectionStamp) => {
-    setRejectionStamps((prev) => [...prev.filter((s) => s.code !== stamp.code), stamp]);
+  const syncState = () => {
+    void fetchState()
+      .then((snap) => setState(reconcile(snap)))
+      .catch(() => {});
   };
 
   const markComplete = (id: ScenarioId, text: string) => {
@@ -131,12 +131,14 @@ export function App() {
   };
 
   onMount(() => {
-    void fetchState()
-      .then((snap) => setState(reconcile(snap)))
-      .catch(() => {});
+    syncState();
 
     const disconnect = connectEventStream({
-      onOpen: () => setSseConnected(true),
+      onOpen: () => {
+        const wasDown = !sseConnected();
+        setSseConnected(true);
+        if (wasDown) syncState();
+      },
       onError: () => setSseConnected(false),
       onState: (snapshot) => setState(reconcile(snapshot)),
       onSerialBatch: (batch) => {
@@ -235,7 +237,6 @@ export function App() {
 
   const handleResetDisk = async () => {
     setBusy(true);
-    clearRejectionStamps();
     setActiveRun(null);
     setCompletedIds({ ...EMPTY_COMPLETED });
     setSecurityChecks({ forged: false, downgrade: false });
@@ -243,6 +244,7 @@ export function App() {
     setSelectedId('01_update');
     try {
       await vmResetDisk();
+      syncState();
     } finally {
       setBusy(false);
     }
@@ -251,7 +253,6 @@ export function App() {
   const handleRunSafeUpdate = async () => {
     const plan = getNextSafeUpdateBundle(state);
     if (!plan.available) return;
-    clearRejectionStamps();
     const baselineSlot = getActiveSlot(state);
     const baselineRollbacks = state.target?.meta.rollback_count ?? 0;
 
@@ -279,7 +280,10 @@ export function App() {
     const verified = { ...securityChecks(), [check]: true };
     setSecurityChecks(verified);
     if (verified.forged && verified.downgrade) {
-      markComplete('02_security', 'Forged signature and older release both rejected before writing.');
+      markComplete(
+        '02_security',
+        'Tampered update (HTTP 403) and older v1 downgrade (HTTP 409) both blocked with 0 bytes written.',
+      );
     } else {
       setOutcome('02_security', { kind: 'ok', text: message });
     }
@@ -293,25 +297,20 @@ export function App() {
         reboot: false,
         tamper: 'signature',
       });
+      syncState();
       if (!res.ok && res.http_status === 403) {
-        addRejectionStamp({
-          id: Date.now(),
-          code: 403,
-          title: 'Tampered update',
-          detail: 'Signature mismatch',
-        });
         const nextHint =
           getMinEpoch(state) >= 2
-            ? 'now test Old v1 Downgrade to complete Security.'
-            : 'install v2 in Step 01 to unlock the downgrade check.';
+            ? 'now click Push Older v1 to finish.'
+            : 'push v2 in Step 01 to unlock the downgrade check.';
         recordSecurityCheck(
           'forged',
-          `1 of 2 blocked (HTTP 403) — ${nextHint}`,
+          `1 of 2 passed (HTTP 403) — ${nextHint}`,
         );
       } else {
         setOutcome('02_security', {
           kind: 'warn',
-          text: res.error ?? res.message ?? 'Unexpected response to tampered bundle.',
+          text: res.error ?? res.message ?? 'Unexpected response to altered signature.',
         });
       }
     } finally {
@@ -323,16 +322,11 @@ export function App() {
     setBusy(true);
     try {
       const res = await pushBundle({ bundle_id: 'v1-downgrade', reboot: false });
+      syncState();
       if (!res.ok && res.http_status === 409 && String(res.response?.error).startsWith('downgrade_rejected(')) {
-        addRejectionStamp({
-          id: Date.now(),
-          code: 409,
-          title: 'Downgrade',
-          detail: `Below Epoch ${getMinEpoch(state)} floor`,
-        });
         recordSecurityCheck(
           'downgrade',
-          '1 of 2 blocked (HTTP 409) — now test Forged Signature to complete Security.',
+          '1 of 2 passed (HTTP 409) — now click Push Tampered Update to finish.',
         );
       } else {
         setOutcome('02_security', {
@@ -350,7 +344,6 @@ export function App() {
     bundleId: string,
     label: string,
   ) => {
-    clearRejectionStamps();
     const baselineSlot = getActiveSlot(state);
     const targetSlot = getStandbySlot(state);
     const baselineRollbacks = state.target?.meta.rollback_count ?? 0;
@@ -376,7 +369,6 @@ export function App() {
   };
 
   const handleRunPowerCut = async () => {
-    clearRejectionStamps();
     const baselineSlot = getActiveSlot(state);
     const targetSlot = getStandbySlot(state);
     const baselineRollbacks = state.target?.meta.rollback_count ?? 0;
@@ -439,7 +431,6 @@ export function App() {
       <main class="editorial-main">
         <SystemDiagram
           state={activeState()}
-          rejectionStamps={rejectionStamps()}
           focusOverride={demoFocus()}
         />
         <ScenarioGuide

@@ -139,13 +139,6 @@ export interface AuditEvent {
   detail: string;
 }
 
-export interface RejectionStamp {
-  id: number;
-  code: number;
-  title: string;
-  detail: string;
-}
-
 export interface SerialLine {
   id: number;
   ts: string;

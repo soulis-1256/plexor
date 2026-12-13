@@ -77,38 +77,80 @@ export interface StreamHandlers {
 }
 
 export function connectEventStream(handlers: StreamHandlers): () => void {
-  const es = new EventSource('/api/events');
+  let es: EventSource | null = null;
+  let reconnectTimer: number | undefined;
+  let closed = false;
 
-  es.onopen = () => handlers.onOpen();
-  es.onerror = () => handlers.onError();
+  const scheduleReconnect = () => {
+    if (closed || reconnectTimer !== undefined) return;
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = undefined;
+      open();
+    }, 1500);
+  };
 
-  es.addEventListener('state', (ev) => {
-    try {
-      const snapshot = JSON.parse((ev as MessageEvent).data) as ConsoleSnapshot;
-      handlers.onState(snapshot);
-    } catch {
-      /* ignore malformed frame */
+  const open = () => {
+    if (closed) return;
+    if (es) {
+      es.close();
+      es = null;
     }
-  });
+    const src = new EventSource('/api/events');
+    es = src;
 
-  es.addEventListener('serial', (ev) => {
-    try {
-      const payload = JSON.parse((ev as MessageEvent).data) as { lines?: SerialLine[]; line?: SerialLine };
-      if (payload.lines && payload.lines.length > 0) {
-        handlers.onSerialBatch(payload.lines);
-      } else if (payload.line) {
-        handlers.onSerialBatch([payload.line]);
+    src.onopen = () => handlers.onOpen();
+    src.onerror = () => {
+      handlers.onError();
+      // Force a fresh stream instead of staying stuck on a closed dev-proxy socket
+      if (es === src) {
+        src.close();
+        es = null;
+        scheduleReconnect();
       }
-    } catch {
-      /* ignore malformed frame */
+    };
+
+    src.addEventListener('state', (ev) => {
+      handlers.onOpen();
+      try {
+        const snapshot = JSON.parse((ev as MessageEvent).data) as ConsoleSnapshot;
+        handlers.onState(snapshot);
+      } catch {
+        /* ignore malformed frame */
+      }
+    });
+
+    src.addEventListener('serial', (ev) => {
+      handlers.onOpen();
+      try {
+        const payload = JSON.parse((ev as MessageEvent).data) as { lines?: SerialLine[]; line?: SerialLine };
+        if (payload.lines && payload.lines.length > 0) {
+          handlers.onSerialBatch(payload.lines);
+        } else if (payload.line) {
+          handlers.onSerialBatch([payload.line]);
+        }
+      } catch {
+        /* ignore malformed frame */
+      }
+    });
+
+    src.addEventListener('serial_reset', () => {
+      handlers.onSerialReset();
+    });
+  };
+
+  open();
+
+  return () => {
+    closed = true;
+    if (reconnectTimer !== undefined) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
     }
-  });
-
-  es.addEventListener('serial_reset', () => {
-    handlers.onSerialReset();
-  });
-
-  return () => es.close();
+    if (es) {
+      es.close();
+      es = null;
+    }
+  };
 }
 
 export function formatBytes(bytes: number): string {

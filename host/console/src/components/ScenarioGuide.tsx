@@ -17,7 +17,6 @@ import {
   deriveConsolePhase,
   getMinEpoch,
   getNextSafeUpdateBundle,
-  getStandbySlot,
   type ActiveRunState,
   type ScenarioId,
   type ScenarioOutcome,
@@ -56,7 +55,6 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
 
   const safeUpdate = () => getNextSafeUpdateBundle(props.state);
   const minEpoch = () => getMinEpoch(props.state);
-  const standbySlot = () => getStandbySlot(props.state);
 
   const isRunningSelected = () =>
     props.activeRun !== null && props.activeRun.scenarioId === props.selectedId;
@@ -278,7 +276,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                   {isRunningSelected()
                     ? liveButtonLabel()
                     : safeUpdate().available
-                      ? `Install ${safeUpdate().version} → Slot ${safeUpdate().targetSlot}`
+                      ? `Push ${safeUpdate().version}`
                       : 'All Releases Installed'}
                 </span>
               </button>
@@ -295,7 +293,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                   onClick={props.onRunForgedSig}
                 >
                   {props.securityChecks.forged ? <CheckCircle2 size={14} /> : <ShieldAlert size={14} />}
-                  <span>Forged Signature</span>
+                  <span>Push Tampered Update</span>
                 </button>
               </Tooltip>
               <Tooltip placement="top" align="end" text={downgradeTooltip()}>
@@ -306,7 +304,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                   onClick={props.onRunDowngrade}
                 >
                   {props.securityChecks.downgrade ? <CheckCircle2 size={14} /> : <ShieldCheck size={14} />}
-                  <span>Old v1 Downgrade</span>
+                  <span>Push Older v1</span>
                 </button>
               </Tooltip>
             </>
@@ -322,9 +320,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
               >
                 {isRunningSelected() ? <Loader2 size={14} class="spin" /> : <AlertTriangle size={14} />}
                 <span>
-                  {isRunningSelected()
-                    ? liveButtonLabel()
-                    : `Deploy Stalled Boot → Slot ${standbySlot()}`}
+                  {isRunningSelected() ? liveButtonLabel() : 'Push Stalled Boot'}
                 </span>
               </button>
             </Tooltip>
@@ -340,9 +336,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
               >
                 {isRunningSelected() ? <Loader2 size={14} class="spin" /> : <AlertTriangle size={14} />}
                 <span>
-                  {isRunningSelected()
-                    ? liveButtonLabel()
-                    : `Deploy Broken Self-Test → Slot ${standbySlot()}`}
+                  {isRunningSelected() ? liveButtonLabel() : 'Push Failing Self-Test'}
                 </span>
               </button>
             </Tooltip>
@@ -369,9 +363,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                 >
                   {isRunningSelected() ? <Loader2 size={15} class="spin" /> : <ZapOff size={15} />}
                   <span>
-                    {isRunningSelected()
-                      ? liveButtonLabel()
-                      : `Flash Slot ${standbySlot()} & Pull Plug`}
+                    {isRunningSelected() ? liveButtonLabel() : 'Push & Cut Power'}
                   </span>
                 </button>
               </Tooltip>

@@ -27,7 +27,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     tabLabel: 'Security',
     title: 'Signature & Downgrade Check',
     whatItTests:
-      'Sends a bundle with a forged signature and an older v1 release. Both are rejected from the 256-byte header before anything touches disk.',
+      'Tests header checks before anything writes to disk. Send an update with 1 byte flipped in its Ed25519 signature (HTTP 403), or a validly signed older v1 release below the current version floor (HTTP 409).',
     nextId: '03_hang',
   },
   {

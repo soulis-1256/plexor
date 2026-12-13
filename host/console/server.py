@@ -328,15 +328,17 @@ class MissionControlController:
 
     def _broadcast(self, event_name: str, payload: Any) -> None:
         data = json.dumps(payload, separators=(",", ":"))
-        dead: list[queue.Queue[tuple[str, str]]] = []
         with self._sse_lock:
-            for q in self._sse_clients:
+            for q in list(self._sse_clients):
+                if q.full():
+                    try:
+                        q.get_nowait()
+                    except queue.Empty:
+                        pass
                 try:
                     q.put_nowait((event_name, data))
                 except queue.Full:
-                    dead.append(q)
-            for q in dead:
-                self._sse_clients.discard(q)
+                    pass
 
     def broadcast_state(self) -> None:
         self._broadcast("state", self.snapshot())
@@ -699,7 +701,7 @@ class MissionControlController:
                 self._record_event(
                     "info",
                     "Tampered update sent",
-                    f"Modified Ed25519 signature offered for Slot {target_slot}",
+                    f"Signed {ver_tag} update with 1 byte flipped in its Ed25519 signature",
                 )
             elif tamper == "payload":
                 self._record_event(
@@ -710,8 +712,8 @@ class MissionControlController:
             elif resolved_id == "v1-downgrade":
                 self._record_event(
                     "info",
-                    "Older release sent",
-                    f"{ver_tag} · validly signed but older release",
+                    "Older v1 release sent",
+                    "Validly signed v1 bundle (epoch 1) offered while on a newer release",
                 )
             else:
                 self._record_event(
@@ -935,12 +937,20 @@ class MissionControlController:
             err_detail = str(resp_body.get("error", f"HTTP {http_status}"))
             msg = f"Rejected with HTTP {http_status}: {err_detail}"
             level = "error"
-            ev_title = f"Refused with HTTP {http_status}"
             if http_status == 403:
-                ev_detail = "Signature check failed in 256-byte header · 0 bytes written"
+                ev_title = "Rejected tampered update (HTTP 403)"
+                ev_detail = "Header failed Ed25519 check against /system/etc/plexor_pub.pem · 0 bytes written"
             elif http_status == 409 and err_detail.startswith("downgrade_rejected("):
-                ev_detail = "Older release blocked by version floor · 0 bytes written"
+                ev_title = "Blocked v1 downgrade (HTTP 409)"
+                m_ep = re.search(r"bundle_epoch=(\d+)\s*<\s*min_epoch=(\d+)", err_detail)
+                if m_ep:
+                    ev_detail = (
+                        f"Bundle epoch {m_ep.group(1)} is below the confirmed epoch {m_ep.group(2)} floor · 0 bytes written"
+                    )
+                else:
+                    ev_detail = "Older release blocked by confirmed version floor · 0 bytes written"
             else:
+                ev_title = f"Refused with HTTP {http_status}"
                 ev_detail = err_detail
 
         with self._lock:
@@ -1452,10 +1462,11 @@ def make_handler(ctrl: MissionControlController) -> type[BaseHTTPRequestHandler]
 
         def _handle_sse(self) -> None:
             q, initial_snap, serial_hist = ctrl.subscribe_sse()
+            self.close_connection = True
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
-            self.send_header("Connection", "keep-alive")
+            self.send_header("Connection", "close")
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
 
@@ -1466,7 +1477,7 @@ def make_handler(ctrl: MissionControlController) -> type[BaseHTTPRequestHandler]
 
                 while True:
                     try:
-                        ev_name, data = q.get(timeout=10.0)
+                        ev_name, data = q.get(timeout=5.0)
                         self._write_sse(ev_name, data)
                     except queue.Empty:
                         self.wfile.write(b": keepalive\n\n")

@@ -19,6 +19,8 @@ export default defineConfig({
       '/api': {
         target: `http://127.0.0.1:${consolePort}`,
         changeOrigin: false,
+        timeout: 0,
+        proxyTimeout: 0,
       },
     },
   },

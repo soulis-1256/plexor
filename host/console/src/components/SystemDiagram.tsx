@@ -1,7 +1,7 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { formatBytes } from '../api';
 import { deriveConsolePhase, epochToVersion, formatShortVersion } from '../scenarios';
-import type { ConsoleSnapshot, RejectionStamp, SlotName } from '../types';
+import type { ConsoleSnapshot, SlotName } from '../types';
 import { EventLedger } from './EventLedger';
 
 export type FocusLevel = 'focus' | 'secondary' | 'dim';
@@ -19,7 +19,6 @@ export interface DemoFocusOverride {
 
 interface SystemDiagramProps {
   state: ConsoleSnapshot;
-  rejectionStamps: RejectionStamp[];
   focusOverride?: DemoFocusOverride | null;
 }
 
@@ -118,7 +117,6 @@ export function SystemDiagram(props: SystemDiagramProps) {
 
     const ph = phase();
     const st = stain();
-    const hasStamps = props.rejectionStamps.length > 0;
 
     if (ph.kind === 'writing' && ph.writingSlot) {
       return {
@@ -127,7 +125,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
         wdt: 'dim' as FocusLevel,
         slotA: (ph.writingSlot === 'A' ? 'focus' : 'secondary') as FocusLevel,
         slotB: (ph.writingSlot === 'B' ? 'focus' : 'secondary') as FocusLevel,
-        data: (hasStamps ? 'focus' : 'dim') as FocusLevel,
+        data: 'dim' as FocusLevel,
         ledger: 'focus' as FocusLevel,
         ledgerSpotlight: true,
       };
@@ -195,7 +193,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
       wdt: 'secondary' as FocusLevel,
       slotA: (ph.activeSlot === 'A' ? 'focus' : 'secondary') as FocusLevel,
       slotB: (ph.activeSlot === 'B' ? 'focus' : 'secondary') as FocusLevel,
-      data: (hasStamps ? 'focus' : 'secondary') as FocusLevel,
+      data: 'secondary' as FocusLevel,
       ledger: 'focus' as FocusLevel,
       ledgerSpotlight: false,
     };
@@ -833,22 +831,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
             <span class="num-cap">{slotWriteStat('B').caption}</span>
           </div>
 
-          <div class={`metrics-col-data focus-${focusMap().data}`}>
-            <Show when={props.rejectionStamps.length > 0}>
-              <div class="stamps" aria-live="polite">
-                <For each={props.rejectionStamps}>
-                  {(st) => (
-                    <div class="stamp">
-                      HTTP {st.code}
-                      <small>
-                        {st.title}: {st.detail}
-                      </small>
-                    </div>
-                  )}
-                </For>
-              </div>
-            </Show>
-          </div>
+          <div class={`metrics-col-data focus-${focusMap().data}`} />
         </div>
       </div>
 
