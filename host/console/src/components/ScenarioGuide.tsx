@@ -61,67 +61,21 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
 
   const currentOutcome = () => props.outcomes[props.selectedId] ?? null;
 
-  const liveButtonLabel = (): string => {
-    const run = props.activeRun;
-    if (!run) return 'Running…';
-    const p = phase();
-    if (run.stage === 'recovering') return `Cold booting Slot ${run.baselineSlot}…`;
-    if (p.kind === 'writing') return `Writing Slot ${run.targetSlot}…`;
-    if (p.kind === 'rollback') return `Rolling back to Slot ${run.baselineSlot}…`;
-    if (p.kind === 'boot_fault') return 'Awaiting watchdog…';
-    if (p.kind === 'trial_boot') {
-      return props.state.boot_pipeline.stage === 'verify'
-        ? 'Running self-test…'
-        : `Trial booting Slot ${run.targetSlot}…`;
-    }
-    return 'Verifying header…';
-  };
-
   const inlineCue = (): {
-    tone: 'running' | 'ok' | 'warn' | 'danger';
-    icon: 'spin' | 'power' | 'ok' | 'warn';
+    tone: 'ok' | 'warn' | 'danger';
+    icon: 'power' | 'ok' | 'warn';
     text: string;
   } | null => {
     const run = props.activeRun;
     if (run && run.scenarioId === props.selectedId) {
-      const p = phase();
-      if (run.stage === 'power_cut' || p.kind === 'power_cut') {
+      if (run.stage === 'power_cut' || phase().kind === 'power_cut') {
         return {
           tone: 'danger',
           icon: 'power',
           text: 'Power cut mid-write — click Power Back On to boot from the intact slot.',
         };
       }
-      if (run.stage === 'recovering') {
-        return { tone: 'running', icon: 'spin', text: `Booting QNX from untouched Slot ${run.baselineSlot}…` };
-      }
-      if (p.kind === 'writing') {
-        return { tone: 'running', icon: 'spin', text: `Writing ${run.label} to spare Slot ${run.targetSlot}…` };
-      }
-      if (p.kind === 'rollback') {
-        return { tone: 'running', icon: 'spin', text: `Watchdog reset triggered — rolling back to Slot ${run.baselineSlot}…` };
-      }
-      if (p.kind === 'boot_fault') {
-        return {
-          tone: 'danger',
-          icon: 'spin',
-          text:
-            run.scenarioId === '03_hang'
-              ? 'Boot stalled — waiting for watchdog reset…'
-              : 'Health check failed — skipping commit, waiting for watchdog reset…',
-        };
-      }
-      if (p.kind === 'trial_boot') {
-        return {
-          tone: 'running',
-          icon: 'spin',
-          text:
-            props.state.boot_pipeline.stage === 'verify'
-              ? `Slot ${run.targetSlot} booted — running health checks…`
-              : `Booting Slot ${run.targetSlot} under hardware watchdog…`,
-        };
-      }
-      return { tone: 'running', icon: 'spin', text: 'Checking bundle signature and version…' };
+      return null;
     }
 
     const oc = currentOutcome();
@@ -244,22 +198,22 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
         <div class="deck-copy">
           <h2 class="brief-title">{selected().title}</h2>
           <p class="brief-desc">{selected().whatItTests}</p>
-          <Show when={inlineCue()}>
-            {(cue) => (
-              <p class={`deck-cue cue-${cue().tone}`} aria-live="polite">
-                {cue().icon === 'spin' ? (
-                  <Loader2 size={14} class="cue-icon spin" />
-                ) : cue().icon === 'power' ? (
-                  <ZapOff size={14} class="cue-icon" />
-                ) : cue().icon === 'ok' ? (
-                  <CheckCircle2 size={14} class="cue-icon" />
-                ) : (
-                  <AlertTriangle size={14} class="cue-icon" />
-                )}
-                <span class="cue-text">{cue().text}</span>
-              </p>
-            )}
-          </Show>
+          <p class={`deck-cue ${inlineCue() ? `cue-${inlineCue()!.tone}` : 'cue-empty'}`} aria-live="polite">
+            <Show when={inlineCue()}>
+              {(cue) => (
+                <>
+                  {cue().icon === 'power' ? (
+                    <ZapOff size={14} class="cue-icon" />
+                  ) : cue().icon === 'ok' ? (
+                    <CheckCircle2 size={14} class="cue-icon" />
+                  ) : (
+                    <AlertTriangle size={14} class="cue-icon" />
+                  )}
+                  <span class="cue-text">{cue().text}</span>
+                </>
+              )}
+            </Show>
+          </p>
         </div>
 
         <div class="deck-actions">
@@ -267,14 +221,14 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
             <Tooltip placement="top" align="end" text={safeUpdateTooltip()}>
               <button
                 type="button"
-                class={`cta-btn cta-ok ${isRunningSelected() ? 'is-running' : ''}`}
+                class="cta-btn cta-ok"
                 disabled={!canLaunchOta() || !safeUpdate().available}
                 onClick={props.onRunSafeUpdate}
               >
-                {isRunningSelected() ? <Loader2 size={14} class="spin" /> : <Play size={14} />}
+                <Play size={14} />
                 <span>
                   {isRunningSelected()
-                    ? liveButtonLabel()
+                    ? `Push ${props.activeRun?.label ?? safeUpdate().version}`
                     : safeUpdate().available
                       ? `Push ${safeUpdate().version}`
                       : 'All Releases Installed'}
@@ -314,14 +268,12 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
             <Tooltip placement="top" align="end" text={commonDisabledReason()}>
               <button
                 type="button"
-                class={`cta-btn cta-danger ${isRunningSelected() ? 'is-running' : ''}`}
+                class="cta-btn cta-danger"
                 disabled={!canLaunchOta()}
                 onClick={props.onRunHang}
               >
-                {isRunningSelected() ? <Loader2 size={14} class="spin" /> : <AlertTriangle size={14} />}
-                <span>
-                  {isRunningSelected() ? liveButtonLabel() : 'Push Stalled Boot'}
-                </span>
+                <AlertTriangle size={14} />
+                <span>Push Stalled Boot</span>
               </button>
             </Tooltip>
           )}
@@ -330,14 +282,12 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
             <Tooltip placement="top" align="end" text={commonDisabledReason()}>
               <button
                 type="button"
-                class={`cta-btn cta-danger ${isRunningSelected() ? 'is-running' : ''}`}
+                class="cta-btn cta-danger"
                 disabled={!canLaunchOta()}
                 onClick={props.onRunBadCheck}
               >
-                {isRunningSelected() ? <Loader2 size={14} class="spin" /> : <AlertTriangle size={14} />}
-                <span>
-                  {isRunningSelected() ? liveButtonLabel() : 'Push Failing Self-Test'}
-                </span>
+                <AlertTriangle size={14} />
+                <span>Push Failing Self-Test</span>
               </button>
             </Tooltip>
           )}
@@ -357,14 +307,12 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
               <Tooltip placement="top" align="end" text={commonDisabledReason()}>
                 <button
                   type="button"
-                  class={`cta-btn cta-danger ${isRunningSelected() ? 'is-running' : ''}`}
+                  class="cta-btn cta-danger"
                   disabled={!canLaunchOta()}
                   onClick={props.onRunPowerCut}
                 >
-                  {isRunningSelected() ? <Loader2 size={15} class="spin" /> : <ZapOff size={15} />}
-                  <span>
-                    {isRunningSelected() ? liveButtonLabel() : 'Push & Cut Power'}
-                  </span>
+                  <ZapOff size={15} />
+                  <span>Push &amp; Cut Power</span>
                 </button>
               </Tooltip>
             ))}

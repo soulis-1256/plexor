@@ -1206,6 +1206,9 @@ class MissionControlController:
                         "name": chk_name,
                         "status": "pass" if chk_ok else "fail",
                     })
+                    if bp["wdt_armed"] and chk_ok and (chk_name == "ota_http" or chk_name.startswith("hook:")):
+                        # plexor-verify pets i6300esb right before each checks.d hook, reloading the hardware window
+                        bp["wdt_armed_at_ms"] = int(time.time() * 1000)
                     if self._self_test_event_id is not None:
                         passed = sum(1 for c in bp["checks"] if c["status"] == "pass")
                         total = len(bp["checks"])
