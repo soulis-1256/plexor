@@ -1,5 +1,4 @@
 import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
-import { formatBytes } from '../api';
 import { deriveConsolePhase, epochToVersion, formatShortVersion } from '../scenarios';
 import type { ConsoleSnapshot, SlotName } from '../types';
 import { EventLedger } from './EventLedger';
@@ -40,8 +39,6 @@ interface SlotVisual {
   rootActivePct: number;
   streaming: boolean;
   bootSweep: boolean;
-  ifsSub: string;
-  rootSub: string;
   cutInIfsPct: number | null;
   cutInRootPct: number | null;
   isCutLayer: boolean;
@@ -298,8 +295,6 @@ export function SystemDiagram(props: SystemDiagramProps) {
 
     const minEpoch = meta()?.min_epoch ?? 1;
     const slotEpoch = slot === 'A' ? (meta()?.slot_a_epoch ?? 1) : (meta()?.slot_b_epoch ?? 0);
-    const slotIfsSize = slot === 'A' ? (meta()?.slot_a_ifs_size ?? 0) : (meta()?.slot_b_ifs_size ?? 0);
-    const ifsNominal = slotIfsSize > 0 ? formatBytes(slotIfsSize) : '5.2 MiB';
     const isStagedPending =
       !isActive &&
       !isTrial &&
@@ -347,13 +342,6 @@ export function SystemDiagram(props: SystemDiagramProps) {
         rootActivePct: rootTot > 0 ? rootWritePct : 0,
         streaming: true,
         bootSweep: false,
-        ifsSub: ifsWritePct >= 100 ? formatBytes(ifsTot) : `${formatBytes(ifsDone)} / ${formatBytes(ifsTot)}`,
-        rootSub:
-          rootTot <= 0
-            ? 'Kept · 32 MiB'
-            : rootWritePct > 0
-              ? `${formatBytes(rootDone)} / ${formatBytes(rootTot)}`
-              : 'Queued · 32 MiB',
         cutInIfsPct: null,
         cutInRootPct: null,
         isCutLayer: false,
@@ -378,8 +366,6 @@ export function SystemDiagram(props: SystemDiagramProps) {
         rootActivePct: 100,
         streaming: false,
         bootSweep: false,
-        ifsSub: failedCheck ? ifsNominal : 'Frozen in boot',
-        rootSub: failedCheck ? 'Self-test failed' : '32 MiB',
         cutInIfsPct: null,
         cutInRootPct: null,
         isCutLayer: false,
@@ -410,8 +396,6 @@ export function SystemDiagram(props: SystemDiagramProps) {
         rootActivePct: 100,
         streaming: false,
         bootSweep: true,
-        ifsSub: ifsNominal,
-        rootSub: '32 MiB',
         cutInIfsPct: null,
         cutInRootPct: null,
         isCutLayer: false,
@@ -451,8 +435,6 @@ export function SystemDiagram(props: SystemDiagramProps) {
         rootActivePct: 0,
         streaming: false,
         bootSweep: false,
-        ifsSub: cutInIfs ? `Cut at ${formatBytes(ifsDone)}` : `${formatBytes(ifsTot)}`,
-        rootSub: rootDone > 0 ? `Cut at ${formatBytes(rootDone)}` : 'Unwritten · 32 MiB',
         cutInIfsPct: cutInIfs ? ifsPct : null,
         cutInRootPct: cutInIfs ? null : rootPct,
         isCutLayer: true,
@@ -495,8 +477,6 @@ export function SystemDiagram(props: SystemDiagramProps) {
         rootActivePct: 100,
         streaming: false,
         bootSweep: ph.kind === 'booting' || isRollbackHere,
-        ifsSub: ifsNominal,
-        rootSub: '32 MiB',
         cutInIfsPct: null,
         cutInRootPct: null,
         isCutLayer: false,
@@ -520,8 +500,6 @@ export function SystemDiagram(props: SystemDiagramProps) {
         rootActivePct: 100,
         streaming: false,
         bootSweep: false,
-        ifsSub: ifsNominal,
-        rootSub: '32 MiB',
         cutInIfsPct: null,
         cutInRootPct: null,
         isCutLayer: false,
@@ -545,8 +523,6 @@ export function SystemDiagram(props: SystemDiagramProps) {
       rootActivePct: 0,
       streaming: false,
       bootSweep: false,
-      ifsSub: ifsNominal,
-      rootSub: '32 MiB',
       cutInIfsPct: null,
       cutInRootPct: null,
       isCutLayer: false,
@@ -718,10 +694,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
             <Show when={vis().cutInIfsPct !== null}>
               <div class={`cut ${vis().liveCut ? 'is-live-cut' : ''}`} style={{ left: `${vis().cutInIfsPct}%` }} />
             </Show>
-            <span class="bar-label">
-              IFS_{slot}
-              <em>{vis().ifsSub}</em>
-            </span>
+            <span class="bar-label">IFS_{slot}</span>
           </div>
 
           <div class="bar bar-root">
@@ -747,10 +720,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
             <Show when={vis().cutInRootPct !== null}>
               <div class={`cut ${vis().liveCut ? 'is-live-cut' : ''}`} style={{ left: `${vis().cutInRootPct}%` }} />
             </Show>
-            <span class="bar-label">
-              ROOT_{slot}
-              <em>{vis().rootSub}</em>
-            </span>
+            <span class="bar-label">ROOT_{slot}</span>
           </div>
         </div>
       </div>
