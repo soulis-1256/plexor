@@ -105,6 +105,7 @@ export function App() {
   const [sseConnected, setSseConnected] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [inspectorOpen, setInspectorOpen] = createSignal(false);
+  const [paceDemo, setPaceDemo] = createSignal(true);
 
   const [selectedId, setSelectedId] = createSignal<ScenarioId>('01_update');
   const [completedIds, setCompletedIds] = createSignal<Record<ScenarioId, boolean>>({
@@ -264,7 +265,7 @@ export function App() {
       label: plan.version,
     });
     try {
-      const res = await pushBundle({ bundle_id: plan.bundleId, reboot: true });
+      const res = await pushBundle({ bundle_id: plan.bundleId, reboot: true, pace: paceDemo() });
       if (!res.ok) {
         setActiveRun(null);
         setOutcome('01_update', { kind: 'danger', text: res.error ?? 'Could not stream update bundle.' });
@@ -364,7 +365,7 @@ export function App() {
       label,
     });
     try {
-      const res = await pushBundle({ bundle_id: bundleId, reboot: true });
+      const res = await pushBundle({ bundle_id: bundleId, reboot: true, pace: paceDemo() });
       if (!res.ok) {
         setActiveRun(null);
         setOutcome(scenarioId, { kind: 'danger', text: res.error ?? 'Failed to deploy test build.' });
@@ -396,6 +397,7 @@ export function App() {
         bundle_id: 'v3.0.0',
         reboot: true,
         cut_power_at_mb: 14,
+        pace: paceDemo(),
       });
       if (!res.ok && state.vm.state !== 'power_cut') {
         setActiveRun(null);
@@ -426,6 +428,8 @@ export function App() {
         busy={busy()}
         inspectorOpen={inspectorOpen()}
         serialCount={serialLines().length}
+        paceDemo={paceDemo()}
+        onTogglePace={setPaceDemo}
         onBoot={() => void handleBoot()}
         onReboot={() => void handleReboot()}
         onResetDisk={() => void handleResetDisk()}

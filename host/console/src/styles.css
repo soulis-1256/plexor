@@ -338,6 +338,15 @@ select:focus-visible {
   flex-shrink: 0;
 }
 
+.mast-pace {
+  height: 28px;
+  padding: 0 8px;
+  margin-right: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
 .mast-status {
   display: inline-flex;
   align-items: center;
@@ -1436,8 +1445,8 @@ select:focus-visible {
 }
 
 .tab-dot {
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
   border-radius: 0;
   display: inline-flex;
   align-items: center;
@@ -1446,8 +1455,13 @@ select:focus-visible {
 }
 
 .tab-dot.dot-done {
-  background: var(--ok);
-  color: var(--on-ok);
+  background: #22C55E;
+  color: #051A0F;
+}
+
+.step-tab.is-selected .tab-dot.dot-done {
+  background: var(--on-acc);
+  color: #6EE7B7;
 }
 
 .tab-dot.dot-run {
@@ -2218,6 +2232,12 @@ select:focus-visible {
 /* ==========================================================================
    RESPONSIVE FALLBACK (< 1040px)
    ========================================================================== */
+
+@media (max-width: 1220px) {
+  .mast-thesis {
+    display: none;
+  }
+}
 
 @media (max-width: 1040px) {
   .editorial-shell,

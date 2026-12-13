@@ -495,7 +495,19 @@ export function EventLedger(props: EventLedgerProps) {
                   <div class="ledger-body">
                     <span class="ledger-title">
                       <Show when={isLast() && props.livePulseTone}>
-                        <span class={`ledger-live-dot pulse-${props.livePulseTone}`} aria-hidden="true" />
+                        {(() => {
+                          const dotTone =
+                            ev.level === 'error'
+                              ? 'bad'
+                              : ev.level === 'warn'
+                                ? 'warn'
+                                : ev.level === 'accent'
+                                  ? 'acc'
+                                  : ev.level === 'ok'
+                                    ? 'ok'
+                                    : props.livePulseTone;
+                          return <span class={`ledger-live-dot pulse-${dotTone}`} aria-hidden="true" />;
+                        })()}
                       </Show>
                       {ev.title}
                     </span>

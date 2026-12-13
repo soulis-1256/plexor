@@ -197,7 +197,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                 >
                   <Show when={isRun() || isDone()}>
                     <span class={`tab-dot ${isRun() ? 'dot-run' : 'dot-done'}`}>
-                      {isRun() ? <Loader2 size={10} class="spin" /> : <Check size={10} />}
+                      {isRun() ? <Loader2 size={11} strokeWidth={2.5} class="spin" /> : <Check size={12} strokeWidth={3} />}
                     </span>
                   </Show>
                   <span class="tab-num">{sc.num}</span>

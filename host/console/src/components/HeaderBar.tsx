@@ -8,6 +8,8 @@ interface HeaderBarProps {
   busy: boolean;
   inspectorOpen: boolean;
   serialCount: number;
+  paceDemo: boolean;
+  onTogglePace: (pace: boolean) => void;
   onBoot: () => void;
   onReboot: () => void;
   onResetDisk: () => void;
@@ -57,6 +59,20 @@ export function HeaderBar(props: HeaderBarProps) {
         >
           QEMU Q35 · OVMF · i6300esb
         </span>
+
+        <label
+          class="native-toggle mast-pace"
+          title="Pace live OTA transfers so you can watch each phase in real time — turn off for unthrottled wire speed"
+        >
+          <input
+            type="checkbox"
+            class="toggle-input"
+            checked={props.paceDemo}
+            onChange={(e) => props.onTogglePace(e.currentTarget.checked)}
+          />
+          <span class="toggle-track" aria-hidden="true" />
+          <span>Paced</span>
+        </label>
 
         <div class="mast-status" title="Live QEMU QNX target state">
           <span class={`sig-dot dot-${statusInfo().tone}`} />

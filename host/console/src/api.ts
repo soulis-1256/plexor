@@ -46,6 +46,7 @@ export interface PushBundleOptions {
   reboot: boolean;
   tamper?: 'none' | 'signature' | 'payload';
   cut_power_at_mb?: number | null;
+  pace?: boolean;
 }
 
 export function pushBundle(opts: PushBundleOptions): Promise<ApiResponse> {
@@ -54,6 +55,7 @@ export function pushBundle(opts: PushBundleOptions): Promise<ApiResponse> {
     reboot: opts.reboot,
     tamper: opts.tamper ?? 'none',
     cut_power_at_mb: opts.cut_power_at_mb ?? null,
+    pace: opts.pace ?? true,
   });
 }
 
