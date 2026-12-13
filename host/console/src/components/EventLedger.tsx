@@ -18,7 +18,7 @@ const FALLBACK_EVENT: AuditEvent = {
   ts: '',
   level: 'info',
   title: 'Connecting',
-  detail: 'Waiting for live QEMU QNX target...',
+  detail: 'Waiting for QNX VM to start...',
 };
 
 const BOTTOM_SNAP_PX = 14;
@@ -422,14 +422,14 @@ export function EventLedger(props: EventLedgerProps) {
     const rem = props.wdtRemainingSec;
     const checks = props.state.boot_pipeline.checks;
     const wdtSuffix =
-      rem !== null && ev.level !== 'ok' ? ` · ${rem.toFixed(1)}s WDT remaining` : '';
+      rem !== null && ev.level !== 'ok' ? ` · ${rem.toFixed(1)}s watchdog left` : '';
 
-    if (ev.title === 'Self-test runs' && checks.length > 0) {
+    if (ev.title === 'Health checks' && checks.length > 0) {
       const passed = checks.filter((c) => c.status === 'pass').length;
       return `plexor-verify · ${passed} of ${checks.length} checks passed${wdtSuffix}`;
     }
 
-    if (ev.title === 'Self-test fails' && checks.length > 0) {
+    if (ev.title === 'Health check failed' && checks.length > 0) {
       const passed = checks.filter((c) => c.status === 'pass').length;
       return `${ev.detail} (${passed}/${checks.length} passed)${wdtSuffix}`;
     }

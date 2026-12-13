@@ -9,12 +9,12 @@
  *   [256 .. 256+ifs_size)         Raw UEFI PE32+ QNX IFS payload (SHA-256 verified)
  *   [256+ifs_size .. +root_size)  Raw QNX6 /system ROOT payload (required, SHA-256 verified)
  *
- * Streaming security invariant:
- *   plexord validates magic, bounds, Ed25519 signature, and anti-downgrade epoch
- *   using ONLY the initial 256-byte header BEFORE writing a single disk sector.
- *   Payloads are then streamed directly to the inactive GPT partitions while
- *   computing streaming SHA-256 digests; PLEXOR_META is updated ONLY after both
- *   digests match the signed header and disk writes are fsync'd.
+ * Streaming verification invariant:
+ *   plexord checks magic, bounds, the Ed25519 signature, and anti-downgrade epoch
+ *   from the initial 256-byte header before writing any disk sector.
+ *   Payloads stream directly to the inactive GPT partitions while computing
+ *   SHA-256 digests; PLEXOR_META is updated only after both digests match
+ *   the signed header and disk writes are fsync'd.
  */
 
 #ifndef PLEXOR_BUNDLE_H

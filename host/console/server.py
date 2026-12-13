@@ -54,50 +54,50 @@ BUNDLE_SPECS = [
     {
         "id": "v2.0.0",
         "filename": "update-v2.0.0.pxb",
-        "label": "QNX Candidate Release",
-        "description": "Full-OS signed IFS + ROOT upgrade (v2.0.0). Advances monotonic floor to epoch 2 on commit.",
+        "label": "QNX Release v2",
+        "description": "Signed IFS + ROOT update (v2.0.0). Raises the minimum version floor to epoch 2 on commit.",
         "category": "release",
     },
     {
         "id": "v3.0.0",
         "filename": "update-v3.0.0.pxb",
-        "label": "QNX Roundtrip Release",
-        "description": "Full-OS signed IFS + ROOT upgrade (v3.0.0) proving bidirectional B -> A symmetry and epoch 3 escalation.",
+        "label": "QNX Release v3",
+        "description": "Signed IFS + ROOT update (v3.0.0) testing B -> A updates and raising the floor to epoch 3.",
         "category": "release",
     },
     {
         "id": "v1-downgrade",
         "filename": "update-v1-downgrade.pxb",
-        "label": "QNX Baseline / Downgrade Test",
-        "description": "Validly Ed25519-signed epoch 1 image. Rejected with HTTP 409 once min_epoch advances to 2+.",
+        "label": "Older v1 Release",
+        "description": "Validly signed epoch 1 bundle. Rejected with HTTP 409 once the version floor reaches 2 or higher.",
         "category": "release",
     },
     {
         "id": "v2-hang",
         "filename": "update-v2-hang.pxb",
-        "label": "Signed Boot Stall (v2)",
-        "description": "Validly signed QNX IFS (epoch 2) that stalls during startup so i6300esb forces hardware reset & rollback.",
+        "label": "Boot Stall Test (v2)",
+        "description": "Signed QNX image (epoch 2) that stalls during startup so the hardware watchdog resets and rolls back.",
         "category": "fault",
     },
     {
         "id": "v3-hang",
         "filename": "update-v3-hang.pxb",
-        "label": "Signed Boot Stall (v3)",
-        "description": "Validly signed QNX IFS (epoch 3) that stalls during startup so i6300esb forces hardware reset & rollback.",
+        "label": "Boot Stall Test (v3)",
+        "description": "Signed QNX image (epoch 3) that stalls during startup so the hardware watchdog resets and rolls back.",
         "category": "fault",
     },
     {
         "id": "v2-badcheck",
         "filename": "update-v2-badcheck.pxb",
-        "label": "Failing checks.d Hook (v2)",
-        "description": "Full bootable QNX OS (epoch 2) whose 50-app-selftest hook fails, causing plexor-verify to veto commit.",
+        "label": "Failing Health Check (v2)",
+        "description": "Bootable QNX image (epoch 2) whose 50-app-selftest hook fails, causing plexor-verify to skip commit.",
         "category": "fault",
     },
     {
         "id": "v3-badcheck",
         "filename": "update-v3-badcheck.pxb",
-        "label": "Failing checks.d Hook (v3)",
-        "description": "Full bootable QNX OS (epoch 3) whose 50-app-selftest hook fails, causing plexor-verify to veto commit.",
+        "label": "Failing Health Check (v3)",
+        "description": "Bootable QNX image (epoch 3) whose 50-app-selftest hook fails, causing plexor-verify to skip commit.",
         "category": "fault",
     },
 ]
@@ -937,9 +937,9 @@ class MissionControlController:
             level = "error"
             ev_title = f"Refused with HTTP {http_status}"
             if http_status == 403:
-                ev_detail = "Ed25519 signature mismatch in 256-byte header · 0 bytes written"
+                ev_detail = "Signature check failed in 256-byte header · 0 bytes written"
             elif http_status == 409 and err_detail.startswith("downgrade_rejected("):
-                ev_detail = "Older release blocked by monotonic version floor · 0 bytes written"
+                ev_detail = "Older release blocked by version floor · 0 bytes written"
             else:
                 ev_detail = err_detail
 
@@ -1271,7 +1271,7 @@ class MissionControlController:
                     self._record_event(
                         "error",
                         f"VM failed to start (rc={rc})",
-                        "Check Inspector → Live Serial (disk image may be locked by another QEMU instance)",
+                        "Check Inspector → Serial (disk image may be locked by another QEMU process)",
                     )
                 self._broadcast("serial", {"line": line})
         self._refresh_disk_meta()

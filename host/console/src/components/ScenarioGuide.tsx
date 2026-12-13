@@ -91,17 +91,17 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
         return {
           tone: 'danger',
           icon: 'power',
-          text: 'Power cut mid-write — click "Power Back On" to prove cold-boot recovery.',
+          text: 'Power cut mid-write — click Power Back On to boot from the intact slot.',
         };
       }
       if (run.stage === 'recovering') {
-        return { tone: 'running', icon: 'spin', text: `Cold-booting QNX from untouched Slot ${run.baselineSlot}…` };
+        return { tone: 'running', icon: 'spin', text: `Booting QNX from untouched Slot ${run.baselineSlot}…` };
       }
       if (p.kind === 'writing') {
-        return { tone: 'running', icon: 'spin', text: `Streaming ${run.label} strictly into spare Slot ${run.targetSlot}…` };
+        return { tone: 'running', icon: 'spin', text: `Writing ${run.label} to spare Slot ${run.targetSlot}…` };
       }
       if (p.kind === 'rollback') {
-        return { tone: 'running', icon: 'spin', text: `Watchdog forced reset — rolling back to Slot ${run.baselineSlot}…` };
+        return { tone: 'running', icon: 'spin', text: `Watchdog reset triggered — rolling back to Slot ${run.baselineSlot}…` };
       }
       if (p.kind === 'boot_fault') {
         return {
@@ -109,8 +109,8 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
           icon: 'spin',
           text:
             run.scenarioId === '03_hang'
-              ? 'Boot stalled — awaiting i6300esb hardware watchdog reset…'
-              : 'Self-test failed — commit vetoed; awaiting watchdog reset…',
+              ? 'Boot stalled — waiting for watchdog reset…'
+              : 'Health check failed — skipping commit, waiting for watchdog reset…',
         };
       }
       if (p.kind === 'trial_boot') {
@@ -119,11 +119,11 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
           icon: 'spin',
           text:
             props.state.boot_pipeline.stage === 'verify'
-              ? `Slot ${run.targetSlot} booted — running one-shot health verification…`
+              ? `Slot ${run.targetSlot} booted — running health checks…`
               : `Booting Slot ${run.targetSlot} under hardware watchdog…`,
         };
       }
-      return { tone: 'running', icon: 'spin', text: 'Verifying Ed25519 signature and epoch floor on target…' };
+      return { tone: 'running', icon: 'spin', text: 'Checking bundle signature and version…' };
     }
 
     const oc = currentOutcome();
@@ -144,20 +144,20 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
         return undefined;
       }
       const other = SCENARIOS.find((s) => s.id === props.activeRun?.scenarioId);
-      return `Step ${other?.num ?? ''} is running on the VM — wait for it to finish.`;
+      return `Wait for Step ${other?.num ?? ''} to finish.`;
     }
     if (vmPowerCut() && props.selectedId !== '05_powercut') {
-      return 'VM power is cut — click Power On in the top bar or recover in Step 05.';
+      return 'Power is off — click Power On or finish Step 05.';
     }
     if (!vmOnline() && !vmPowerCut()) {
-      return 'Waiting for live QNX virtual machine to come online.';
+      return 'Wait for QNX to finish booting.';
     }
     return undefined;
   };
 
   const safeUpdateTooltip = (): string | undefined => {
     if (!safeUpdate().available && !isRunningSelected()) {
-      return 'Both v2 (A→B) and v3 (B→A) installed. Click Reset in the top bar to replay from v1.';
+      return 'v2 and v3 are already installed. Click Reset to start again from v1.';
     }
     return commonDisabledReason();
   };
@@ -166,7 +166,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
     const base = commonDisabledReason();
     if (base) return base;
     if (minEpoch() < 2) {
-      return 'Complete Step 01 first to raise the security version floor above v1.';
+      return 'Run Step 01 first so the version floor moves past v1.';
     }
     return undefined;
   };

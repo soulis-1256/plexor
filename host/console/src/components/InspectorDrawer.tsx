@@ -18,13 +18,13 @@ type InspectorTab = 'serial' | 'metadata' | 'upload';
 type SerialFilter = 'all' | 'uefi' | 'verify' | 'fault';
 
 const GPT_LAYOUT = [
-  { name: 'ESP', size: '64 MiB', fs: 'FAT32 (RO)', role: 'UEFI switcher only — 0 writes during OTA' },
-  { name: 'PLEXOR_META', size: '1 MiB', fs: 'Raw ping-pong', role: 'Copy 0 (0x0000) & Copy 1 (0x1000) + CRC32' },
-  { name: 'IFS_A', size: '16 MiB', fs: 'Raw PE32+', role: 'Slot A boot kernel & initramfs' },
-  { name: 'IFS_B', size: '16 MiB', fs: 'Raw PE32+', role: 'Slot B boot kernel & initramfs' },
-  { name: 'ROOT_A', size: '32 MiB', fs: 'QNX6', role: 'Slot A immutable /system root' },
-  { name: 'ROOT_B', size: '32 MiB', fs: 'QNX6', role: 'Slot B immutable /system root' },
-  { name: 'DATA', size: '32 MiB', fs: 'QNX6', role: 'Persistent shared /data partition' },
+  { name: 'ESP', size: '64 MiB', fs: 'FAT32 (RO)', role: 'UEFI bootloader only — never written during updates' },
+  { name: 'PLEXOR_META', size: '1 MiB', fs: 'Raw ping-pong', role: 'Copy 0 (0x0000) & Copy 1 (0x1000) with CRC32' },
+  { name: 'IFS_A', size: '16 MiB', fs: 'Raw PE32+', role: 'Slot A kernel and early boot image' },
+  { name: 'IFS_B', size: '16 MiB', fs: 'Raw PE32+', role: 'Slot B kernel and early boot image' },
+  { name: 'ROOT_A', size: '32 MiB', fs: 'QNX6', role: 'Slot A read-only /system root' },
+  { name: 'ROOT_B', size: '32 MiB', fs: 'QNX6', role: 'Slot B read-only /system root' },
+  { name: 'DATA', size: '32 MiB', fs: 'QNX6', role: 'Shared persistent /data partition' },
 ];
 
 export function InspectorDrawer(props: InspectorDrawerProps) {
@@ -127,13 +127,13 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
         class={`inspector-drawer ${visible() ? 'is-visible' : ''}`}
         role="dialog"
         aria-modal="true"
-        aria-label="Technical Inspector"
+        aria-label="Inspector"
         aria-hidden={!visible()}
       >
         <div class="drawer-header">
           <div>
-            <h2 class="drawer-title">Technical Inspector</h2>
-            <p class="drawer-sub">Live QEMU UART output, raw GPT ping-pong metadata &amp; custom bundle upload</p>
+            <h2 class="drawer-title">Inspector</h2>
+            <p class="drawer-sub">Serial output, boot metadata, and custom bundle upload</p>
           </div>
           <button type="button" class="drawer-close" onClick={props.onClose} aria-label="Close Inspector">
             <X size={16} />
@@ -148,7 +148,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
             class={`drawer-tab ${tab() === 'serial' ? 'is-active' : ''}`}
             onClick={() => setTab('serial')}
           >
-            Live Serial ({props.serialLines.length})
+            Serial ({props.serialLines.length})
           </button>
           <button
             type="button"
@@ -166,7 +166,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
             class={`drawer-tab ${tab() === 'upload' ? 'is-active' : ''}`}
             onClick={() => setTab('upload')}
           >
-            Upload .pxb &amp; Events
+            Upload &amp; Events
           </button>
         </div>
 
@@ -213,9 +213,9 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
             <div class="meta-scroll">
               <section class="insp-section">
                 <div class="insp-section-head">
-                  <h3>Ping-Pong Boot Metadata (PLEXOR_META)</h3>
+                  <h3>Boot Metadata (PLEXOR_META)</h3>
                   <span class="insp-mono">
-                    {props.state.target ? 'Live QNX target' : 'Offline raw GPT read'}
+                    {props.state.target ? 'From QNX' : 'Read from disk'}
                   </span>
                 </div>
 
@@ -283,12 +283,12 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
 
               <section class="insp-section">
                 <div class="insp-section-head">
-                  <h3>Last Post-Boot Verification Checks (plexor-verify)</h3>
+                  <h3>Last Boot Checks (plexor-verify)</h3>
                   <span class="insp-mono">{props.state.boot_pipeline.checks.length} checks</span>
                 </div>
                 <Show
                   when={props.state.boot_pipeline.checks.length > 0}
-                  fallback={<p class="insp-empty">Verification checks populate during trial boot.</p>}
+                  fallback={<p class="insp-empty">Boot checks appear after the next boot.</p>}
                 >
                   <div class="checks-list">
                     <For each={props.state.boot_pipeline.checks}>
@@ -308,7 +308,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
 
               <section class="insp-section">
                 <div class="insp-section-head">
-                  <h3>7-Partition Raw GPT Layout (194 MiB)</h3>
+                  <h3>GPT Disk Layout (194 MiB)</h3>
                   <span class="insp-mono">1 MiB aligned</span>
                 </div>
                 <table class="meta-table">
@@ -341,11 +341,11 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
             <div class="meta-scroll">
               <section class="insp-section">
                 <div class="insp-section-head">
-                  <h3>Upload Custom Signed .pxb Bundle</h3>
+                  <h3>Upload Signed Bundle (.pxb)</h3>
                   <span class="insp-mono">POST /api/ota/upload</span>
                 </div>
                 <p class="insp-desc">
-                  Push any Ed25519-signed Plexor bundle directly to the live QNX target over HTTP.
+                  Upload an Ed25519-signed .pxb bundle directly to QNX over HTTP.
                 </p>
                 <div class="upload-row">
                   <input

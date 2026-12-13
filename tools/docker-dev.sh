@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # docker-dev.sh - Mandatory Docker runner for all Plexor builds and live QEMU tests.
 #
-# Bind-mounts your local QNX SDP 8.0 (~/qnx800) and license config (~/.qnx) strictly
-# read-only at runtime. Works identically on Linux (Arch/CachyOS, Ubuntu, Fedora) and WSL2.
+# Bind-mounts local QNX SDP 8.0 (~/qnx800) and license config (~/.qnx) read-only
+# at runtime. Works on x86_64 Linux and WSL2.
 set -euo pipefail
 
 IMAGE="${PLEXOR_DOCKER_IMAGE:-plexor-dev:latest}"
@@ -63,8 +63,8 @@ if [ -e /dev/kvm ]; then
 fi
 
 # QNX toolchain tools (qcc, mkifs) acquire a lockfile under $HOME/.qnx/license/.
-# Keep the host ~/.qnx mount strictly read-only and copy it into an ephemeral
-# writable container directory so host license state is never touched.
+# Keep the host ~/.qnx mount read-only and copy it into an ephemeral
+# container directory so host license state is never modified.
 INIT_QNX_HOME='mkdir -p /tmp/qnx-home && rm -rf /tmp/qnx-home/.qnx && cp -r /opt/qnx-cfg-ro /tmp/qnx-home/.qnx && chmod -R u+w /tmp/qnx-home/.qnx && rm -f /tmp/qnx-home/.qnx/license/*.lck'
 
 if [ $# -eq 0 ]; then

@@ -172,7 +172,7 @@ export function App() {
         const ver = formatShortVersion(tgt.version);
         markComplete(
           '01_update',
-          `Switched cleanly to Slot ${tgt.running_slot} (${ver}). Slot ${run.baselineSlot} remains untouched as fallback.`,
+          `Switched to Slot ${tgt.running_slot} (${ver}). Slot ${run.baselineSlot} stayed untouched as fallback.`,
         );
         setActiveRun(null);
       }
@@ -184,8 +184,8 @@ export function App() {
         const ver = formatShortVersion(tgt.version);
         const msg =
           run.scenarioId === '03_hang'
-            ? `Hardware watchdog reset the stalled OS and restored Slot ${tgt.running_slot} (${ver}) automatically.`
-            : `Failed app self-test vetoed commit; watchdog restored Slot ${tgt.running_slot} (${ver}) automatically.`;
+            ? `Watchdog reset the stalled boot and restored Slot ${tgt.running_slot} (${ver}).`
+            : `Health check failed — watchdog rolled back to Slot ${tgt.running_slot} (${ver}).`;
         markComplete(run.scenarioId, msg);
         setActiveRun(null);
       }
@@ -401,7 +401,7 @@ export function App() {
       });
       if (!res.ok && state.vm.state !== 'power_cut') {
         setActiveRun(null);
-        setOutcome('05_powercut', { kind: 'danger', text: res.error ?? 'Power-cut simulation failed.' });
+        setOutcome('05_powercut', { kind: 'danger', text: res.error ?? 'Could not trigger power cut.' });
       }
     } finally {
       setBusy(false);

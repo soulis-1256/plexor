@@ -1,47 +1,47 @@
 # Plexor — Technical Specification (`SPEC.md`)
 
 **System:** Plexor — Power-Cut & Crash-Resilient A/B OS OTA Engine for QNX Neutrino 8.0
-**Reference Platform:** QEMU Q35 (x86_64), OVMF UEFI, GPT and emulated Intel 6300ESB PCI watchdog
+**Reference Platform:** QEMU Q35 (x86_64), OVMF UEFI, GPT, and emulated Intel 6300ESB PCI watchdog
 **License:** Apache-2.0 (C11)
 
 ---
 
 ## 1. Purpose & Positioning
 
-Plexor updates the QNX boot image and system filesystem as a pair. It keeps the confirmed OS available while installing a new release, and can roll back a stalled trial before an application or supervisor starts. The target makes these decisions independently of the host console.
+Plexor updates the QNX boot image and system filesystem as a pair. It keeps the confirmed OS intact while installing a new release, and rolls back a broken trial before any application or userspace supervisor starts. The target makes every slot and rollback decision independently of the host console.
 
-A QNX resource manager exposes `/dev/ota/status` and `/dev/ota/ctl`. A separate HTTP interface on port 8080 accepts signed bundles and provides status, health and reboot controls. [Section 6](#6-explicit-threat-model) defines the guarantees and deployment assumptions.
+A QNX resource manager exposes `/dev/ota/status` and `/dev/ota/ctl`. A separate HTTP interface on port 8080 accepts signed bundles and provides status, health, and reboot endpoints. [Section 6](#6-explicit-threat-model) defines the exact guarantees and deployment assumptions.
 
 ---
 
 ## 2. System Architecture & Modularity
 
-The update agent and verifier share the boot metadata format with the firmware. The watchdog interface separates the QNX service from the Intel PCI driver. A port to a different board would also need a compatible firmware path, disk layout and target images.
+The update service and verifier share the boot-record format with the UEFI switcher. The watchdog HAL separates QNX services from the Intel PCI driver. Porting to another board requires a matching bootloader path, disk layout, and target images.
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ Host / Mission Control Plane (SolidJS + TypeScript UI / Python / CLI)   │
+│ Host Control Plane (SolidJS + TypeScript UI / Python / CLI)             │
 │  - Signed bundle builder (plexor-bundle: Ed25519 + SHA-256)             │
-│  - Mission Control Console (live Slot A/B, ping-pong meta, fault tests) │
+│  - Console (Slot A/B telemetry, metadata inspector, fault scenarios)    │
 └───────────────────────────────────┬─────────────────────────────────────┘
-                                    │ HTTP/TCP (QEMU user-net, zero root)
+                                    │ HTTP/TCP (QEMU user-net, no root)
 ┌───────────────────────────────────▼─────────────────────────────────────┐
 │ QNX Neutrino 8.0 Target (Platform-Independent Core)                     │
-│  - /dev/ota Resource Manager (plexord): Ed25519 + SHA-256 verify,       │
+│  - /dev/ota Resource Manager (plexord): Ed25519 + SHA-256 checks,       │
 │    streaming inactive-slot flasher, state transitions, JSON status API  │
 │  - One-Shot Boot Verifier & CLI (plexor-verify / plexor-wdt)            │
-│  - Pluggable Watchdog HAL (plexor_wdt_ops_t -> i6300esb reference)      │
-│  - Ping-Pong Metadata Library (libplexormeta -> raw GPT PLEXOR_META)    │
+│  - Watchdog HAL (plexor_wdt_ops_t -> i6300esb driver)                   │
+│  - Boot Metadata Library (libmeta -> raw GPT PLEXOR_META)               │
 └───────────────────────────────────┬─────────────────────────────────────┘
                                     │ Raw GPT PLEXOR_META + i6300esb PCI
 ┌───────────────────────────────────▼─────────────────────────────────────┐
 │ Early-Boot Firmware Layer (Hardware-Specific Adapter)                   │
 │  - Freestanding PE32+ UEFI Switcher (uefi/bootx64.c)                    │
-│    1. Detects & clears i6300esb previous_reboot_flag                    │
-│    2. Reads dual ping-pong PLEXOR_META copies, verifies CRC32           │
-│    3. Decrements trial counter OR triggers automatic rollback           │
-│    4. Arms i6300esb hardware watchdog BEFORE LoadImage/StartImage       │
-│    5. Chainloads target QNX 8.0 UEFI IFS (Slot A or Slot B)             │
+│    1. Reads and clears i6300esb previous_reboot_flag                    │
+│    2. Validates both ping-pong PLEXOR_META copies (CRC32)               │
+│    3. Decrements trial attempts or rolls back to confirmed slot         │
+│    4. Arms i6300esb watchdog before LoadImage/StartImage                │
+│    5. Loads target QNX 8.0 UEFI IFS (Slot A or Slot B)                  │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -50,66 +50,62 @@ The update agent and verifier share the boot metadata format with the firmware. 
 ```text
 .
 ├── Dockerfile                  # Pinned Ubuntu 24.04 build + QEMU/OVMF container
-├── GEMINI.md                   # Engineering discipline & working agreements for contributors/agents
+├── GEMINI.md                   # Engineering rules for contributors and agents
 ├── Makefile                    # Docker-only build and live QEMU verification targets
 ├── README.md                   # Project overview and quickstart
-├── SPEC.md                     # Technical specification, invariants, and standards
-├── ROADMAP.md                  # Milestone tracking and implementation progress
+├── SPEC.md                     # Technical specification and invariants
+├── ROADMAP.md                  # Implementation checklist and next steps
 ├── include/
-│   ├── plexor_meta.h           # Shared 128-byte ping-pong metadata ABI, GUIDs, CRC32, i6300esb defs
-│   ├── plexor_gpt.h            # Strict CRC32-validated GPT Unique Partition GUID resolver API
-│   ├── plexor_meta_io.h        # Shared POSIX ping-pong PLEXOR_META read/write/transition API
-│   ├── plexor_wdt_hal.h        # Pluggable hardware watchdog interface (plexor_wdt_ops_t)
-│   └── plexor_bundle.h         # Signed update bundle format (Ed25519 + SHA-256)
+│   ├── plexor_meta.h           # Shared 128-byte boot-record ABI, GUIDs, CRC32, i6300esb defs
+│   ├── plexor_gpt.h            # CRC32-validated GPT Unique Partition GUID lookup API
+│   ├── plexor_meta_io.h        # Shared POSIX ping-pong PLEXOR_META read/write API
+│   ├── plexor_wdt_hal.h        # Watchdog hardware abstraction interface (plexor_wdt_ops_t)
+│   └── plexor_bundle.h         # Signed .pxb bundle header ABI (Ed25519 + SHA-256)
 ├── uefi/
-│   ├── efi_min.h               # Minimal UEFI 2.x x86_64 ABI definitions (zero external SDK)
-│   └── bootx64.c               # Freestanding UEFI slot switcher + raw IFS loader + early WDT arming
+│   ├── efi_min.h               # Minimal UEFI 2.x x86_64 ABI definitions (no external SDK)
+│   └── bootx64.c               # Freestanding UEFI slot switcher, raw IFS loader & early WDT arming
 ├── qnx/
-│   ├── libmeta/                # Shared raw GPT + ping-pong metadata library (host & QNX)
+│   ├── libmeta/                # Shared GPT, metadata, and bundle crypto library (host & QNX)
 │   ├── wdt/                    # Hardware watchdog drivers (i6300esb) & plexor-wdt CLI
 │   ├── agent/                  # QNX /dev/ota resource manager, Ed25519 verify, streaming flasher
-│   └── verify/                 # One-shot deterministic boot verifier (plexor-verify -> commits & exits)
-├── images/                     # Unified QNX 8.0 UEFI IFS, /system & /data buildfiles, init scripts & fault image
+│   └── verify/                 # One-shot boot verifier (plexor-verify -> commits & exits)
+├── images/                     # Slot-agnostic QNX 8.0 UEFI IFS, /system & /data buildfiles, init & fault image
 ├── host/
-│   └── console/                # Mission Control Web Console (SolidJS + TypeScript UI & Python QEMU orchestrator)
+│   └── console/                # Web Console (SolidJS + TypeScript UI & Python QEMU controller)
 ├── tools/
 │   ├── docker-dev.sh           # Non-root Docker runner (Linux + WSL2 + KVM passthrough)
-│   ├── plexor_meta_tool.c      # Host CLI (plexor-meta) for PLEXOR_META raw files & GPT disks
-│   ├── plexor_bundle_tool.c    # Host CLI (plexor-bundle) for Ed25519 keygen, signing & verification
-│   ├── make_gpt_disk.py        # Deterministic, zero-root GPT disk assembler (1 MiB aligned)
-│   └── run_qemu.sh             # Zero-root QEMU Q35 + OVMF + i6300esb launcher
+│   ├── plexor_meta_tool.c      # Host CLI (plexor-meta) for boot-record files & GPT disks
+│   ├── plexor_bundle_tool.c    # Host CLI (plexor-bundle) for Ed25519 keygen, sign, verify, inspect
+│   ├── make_gpt_disk.py        # Deterministic, rootless GPT disk builder (1 MiB aligned)
+│   └── run_qemu.sh             # Rootless QEMU Q35 + OVMF + i6300esb launcher
 └── tests/
-    ├── uefi_meta_test.c        # Firmware read, write, flush and readback fault injection
-    └── smoke_test.py           # Automated live QEMU end-to-end verification suite
+    ├── uefi_meta_test.c        # Firmware write, flush, read, and corrupt-readback fault tests
+    └── smoke_test.py           # Automated live QEMU verification suite (16 tests)
 ```
 
 ---
 
 ## 3. Disk Layout & Full-OS A/B Separation
 
-All partitions are 1 MiB aligned on a standard GPT disk (512-byte sectors) with deterministic custom GUIDs so UEFI firmware and QNX userspace locate partitions unambiguously without relying on volatile device numbering.
+All partitions are 1 MiB aligned on a standard GPT disk (512-byte sectors) with fixed Unique Partition GUIDs so UEFI and QNX resolve partitions directly without relying on probe-order device numbering.
 
 | GPT Name | Type GUID | Size | Role |
 |---|---|---|---|
-| `ESP` | `C12A7328-F81F-11D2-BA4B-00A0C93EC93B` (EFI) | 64 MiB | Hosts immutable `\EFI\BOOT\BOOTX64.EFI` (read-only during OTA) |
-| `PLEXOR_META` | `504C5852-4D45-5441-0000-000000000001` | 1 MiB | Raw ping-pong A/B state (Copy 0 @ `0x0000`, Copy 1 @ `0x1000`) |
-| `IFS_A` | `504C5852-4946-5341-0000-000000000001` | 16 MiB | Raw Slot A QNX 8.0 early-boot UEFI IFS (microkernel, PCI, storage, `plexor-wdt`) |
-| `IFS_B` | `504C5852-4946-5342-0000-000000000002` | 16 MiB | Raw Slot B QNX 8.0 early-boot UEFI IFS |
-| `ROOT_A` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Slot A `/system` rootfs (`io-sock`, VirtIO NIC, `dhcpcd`, `random`, OpenSSL 3, `plexord`, `plexor-verify`) |
-| `ROOT_B` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Slot B `/system` rootfs (staged only after both payloads verify) |
-| `DATA` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Persistent `/data` (`/var`, `/tmp`, random seed, DHCP leases) shared across updates |
+| `ESP` | `C12A7328-F81F-11D2-BA4B-00A0C93EC93B` (EFI) | 64 MiB | Holds `\EFI\BOOT\BOOTX64.EFI` (never written during updates) |
+| `PLEXOR_META` | `504C5852-4D45-5441-0000-000000000001` | 1 MiB | Raw ping-pong A/B records (Copy 0 @ `0x0000`, Copy 1 @ `0x1000`) |
+| `IFS_A` | `504C5852-4946-5341-0000-000000000001` | 16 MiB | Raw Slot A QNX 8.0 UEFI boot image (kernel, PCI, storage, `plexor-wdt`) |
+| `IFS_B` | `504C5852-4946-5342-0000-000000000002` | 16 MiB | Raw Slot B QNX 8.0 UEFI boot image |
+| `ROOT_A` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Slot A `/system` root (`io-sock`, VirtIO NIC, `dhcpcd`, `random`, OpenSSL 3, `plexord`, `plexor-verify`) |
+| `ROOT_B` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Slot B `/system` root |
+| `DATA` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` (QNX6) | 32 MiB | Shared writable `/data` (`/var`, `/tmp`, random seed, DHCP leases) |
 
-**Design invariant — Zero FAT32 ESP Writes During OTA:** Placing `IFS_A` and `IFS_B` in raw GPT partitions loaded via `EFI_BLOCK_IO_PROTOCOL` + `LoadImage(SourceBuffer)` ensures the OTA agent **never mounts or modifies the FAT32 ESP**. `BOOTX64.EFI` stays untouched on a read-only ESP, eliminating the FAT32 dirty-table power-loss vector entirely.
+**No FAT32 writes during updates:** Placing `IFS_A` and `IFS_B` in raw GPT partitions loaded via `EFI_BLOCK_IO_PROTOCOL` and `LoadImage(SourceBuffer)` means the update service never mounts or writes the FAT32 ESP. `BOOTX64.EFI` stays untouched on a read-only ESP, avoiding FAT32 metadata corruption on power loss.
 
-**Design invariant — Slot-Agnostic OS Images & Signed `.pxb` Bundles (`include/plexor_bundle.h`):** OS images contain zero hardcoded slot or partition indices (`slot_init.sh` queries `PLEXOR_META` at boot and resolves `ROOT_A`/`ROOT_B`/`DATA` by GPT Unique GUID), so a single Ed25519-signed `.pxb` bundle (`256`-byte packed header: `192`-byte signed metadata + `64`-byte Ed25519 signature, followed by mandatory `IFS` and `ROOT` payloads) upgrades either `A -> B` or `B -> A`. `plexord` verifies the Ed25519 signature, monotonic anti-downgrade epoch, and confirmed-fallback protection (require `CONFIRMED` and the running slot equal to `active_slot`, returning HTTP 409 before writing during a staged or running trial or unconfirmed rollback) from the initial 256 bytes **before** writing any disk sector, streams payloads directly to the inactive raw GPT partitions with streaming SHA-256 + `fsync()`, and exposes native QNX `/dev/ota/status`, `/dev/ota/ctl`, and HTTP `:8080` (`GET /status`, `GET /health`, `POST /update`, `POST /reboot`).
+**Slot-agnostic images & signed `.pxb` bundles (`include/plexor_bundle.h`):** OS images contain no hardcoded slot indices (`slot_init.sh` reads `PLEXOR_META` at boot and looks up `ROOT_A`/`ROOT_B`/`DATA` by GPT GUID), so one Ed25519-signed `.pxb` bundle (`256`-byte header: `192`-byte signed metadata + `64`-byte signature, followed by mandatory `IFS` and `ROOT` payloads) updates either `A -> B` or `B -> A`. From the initial 256 bytes, `plexord` checks the Ed25519 signature, anti-downgrade epoch, and confirmed-slot state (requiring `CONFIRMED` and `running_slot == active_slot`, returning HTTP 409 during a staged or running trial or unconfirmed rollback) before writing any disk sector. Payloads stream directly to the inactive raw GPT partitions with streaming SHA-256 and `fsync()`.
 
-**Read-only system and paired releases**
+**Read-only `/system` and paired releases:** `slot_init.sh` mounts the selected QNX6 root filesystem read-only on `/system`; writable state lives on `/data`. Before running binaries from `/system`, it compares the release string embedded in the IFS with `/system/etc/ifs-version`. A mismatch stops startup and leaves the trial watchdog armed.
 
-The startup script in the boot image mounts the selected QNX6 filesystem read-only on `/system`. Writable state lives on `/data`. Before running software from `/system`, the script compares its embedded release with `/system/etc/ifs-version`. A mismatch stops startup and leaves the trial watchdog armed. This is a compatibility check. Bundle signatures and hashes protect the update during installation.
-
-**One-shot boot verification**
-
-`slot_init.sh` invokes `plexor-verify` once per boot. It checks the system mount and parses the Ed25519 public key, writes and reads back a synced probe on `/data`, checks for an IPv4 address, reads `/dev/ota/status`, queries local HTTP `/health` and runs the executable hooks in `/system/etc/plexor/checks.d/` in order with a timeout. Only after these checks pass does it request a commit through `/dev/ota/ctl`, confirm the watchdog is disarmed, and exit cleanly — leaving no permanent background health-check process behind. The agent persists the boot record before disarming the trial watchdog. Failed checks leave the timer running so that the next boot can roll back.
+**One-shot boot verification:** `slot_init.sh` invokes `plexor-verify` once per boot. It checks the `/system` mount and parses the Ed25519 public key, writes and reads back a synced probe on `/data`, checks for a non-loopback IPv4 lease, reads `/dev/ota/status`, queries local HTTP `/health`, and runs executable hooks in `/system/etc/plexor/checks.d/` in sorted order with per-hook timeouts. Only after all checks pass does it write `commit` to `/dev/ota/ctl`, confirm the watchdog is disarmed, and exit — leaving no background health-check process running. The agent persists the confirmed record before disarming the watchdog. Failed checks leave the watchdog running so the next boot rolls back.
 
 ---
 
@@ -117,11 +113,11 @@ The startup script in the boot image mounts the selected QNX6 filesystem read-on
 
 ### On-Disk Invariants (`include/plexor_meta.h`)
 - Fixed **128-byte packed struct** (`_Static_assert(sizeof(plexor_meta_t) == 128)`), zero-padded into 4 KiB blocks on disk.
-- Stored twice inside raw `PLEXOR_META`: **Copy 0 at offset `0x0000` (LBA 0)** and **Copy 1 at offset `0x1000` (LBA 8)**.
-- Carries slot state (`active_slot`, `pending_slot`, `state`, `tries_left`), hardware watchdog timeout & attribution (`wdt_timeout_sec`, `rollback_count`, `last_boot_flags`), per-slot SHA-256 digests, anti-downgrade epochs (`min_epoch`, `slot_a_epoch`, `slot_b_epoch`), and exact raw IFS payload lengths (`slot_a_ifs_size`, `slot_b_ifs_size`).
-- Validated by `magic == 0x52584C50` (`"PLXR"`), `version == 1`, strict bounds (`slot <= 1`, `state <= 2`), monotonic `uint64_t seq`, and IEEE 802.3 `crc32`.
-- **Read rule:** Validate both copies. If both pass CRC32, select the copy with the higher `seq`. If one copy is corrupt (e.g., mid-write power loss), seamlessly fall back to the surviving valid copy.
-- **Write rule:** Increment `seq = current.seq + 1`, recompute `crc32`, and write **strictly to the older/inactive copy** (`target_copy = 1 - current_copy`), followed by `FlushBlocks()` (UEFI) or `fsync()` (QNX). The previously authoritative copy is never overwritten in place. UEFI reads back each transition after flushing and requires an exact match before booting. If either record cannot be read, neither passes validation, or persistence fails, the switcher stops and returns to firmware for recovery. A readable record with a bad CRC can still be discarded safely.
+- Stored twice in `PLEXOR_META`: **Copy 0 at offset `0x0000` (LBA 0)** and **Copy 1 at offset `0x1000` (LBA 8)**.
+- Records slot state (`active_slot`, `pending_slot`, `state`, `tries_left`), watchdog timeout and reset flags (`wdt_timeout_sec`, `rollback_count`, `last_boot_flags`), per-slot SHA-256 digests, anti-downgrade epochs (`min_epoch`, `slot_a_epoch`, `slot_b_epoch`), and raw IFS lengths (`slot_a_ifs_size`, `slot_b_ifs_size`).
+- Validated by `magic == 0x52584C50` (`"PLXR"`), `version == 1`, field bounds (`slot <= 1`, `state <= 2`), monotonic `uint64_t seq`, and IEEE 802.3 `crc32`.
+- **Read rule:** Validate both copies. If both pass CRC32, select the copy with the higher `seq`. If one copy is corrupt (for example, after a mid-write power loss), fall back to the surviving valid copy.
+- **Write rule:** Increment `seq = current.seq + 1`, recompute `crc32`, and write only to the older copy (`target_copy = 1 - current_copy`), followed by `FlushBlocks()` (UEFI) or `fsync()` (QNX). The previously authoritative copy is never overwritten in place. UEFI reads back each transition after flushing and requires an exact byte match before booting. If either copy cannot be read, neither validates, or persistence fails, the switcher stops for recovery.
 
 ### State Transitions
 
@@ -135,21 +131,21 @@ The startup script in the boot image mounts the selected QNX6 filesystem read-on
         │                                     [tries--, arm WDT,   ROLLBACK (active=A,
         │                                      boot Slot B]        rollback_count++,
         │                                       │         │        boot Slot A)
-        │                          Health OK    │         │ Crash / Hang / WDT reset
+        │                          Health OK    │         │ Stall / Check fail / WDT reset
         │                         (disarm WDT)  ▼         └───────► (next boot)
         └─────── CONFIRMED (B) ◄────────────────┘
 ```
 
 ---
 
-## 5. Hardware Watchdog & Platform Engineering Notes
+## 5. Hardware Watchdog & Platform Notes
 
-1. **Early-Boot Arming (Fail-Closed):** `BOOTX64.EFI` arms the Intel `i6300esb` PCI watchdog (`VID=0x8086, DID=0x25AB`) **before** calling `LoadImage`/`StartImage` on every `TRIAL` boot. UEFI reads back the enable, lock and reset configuration. The QNX verifier also requires an enabled reset timer during trial. If arming fails or the hardware watchdog is absent on a `TRIAL` boot, `BOOTX64.EFI` fails closed and immediately rolls back to `active_slot` rather than booting an unguarded candidate. The stall test pauses a startup script before any service can pet the timer. The emulated watchdog resets the VM.
-2. **Hardware Reset Attribution:** On boot, `BOOTX64.EFI` inspects `ESB_RELOAD_REG` (`0x0C`) bits 9/12 (`previous_reboot_flag`), clears the latch, and sets `PLEXOR_LBF_WDT_RESET_SEEN` in `PLEXOR_META` so QNX telemetry records hardware-watchdog rollbacks explicitly.
-3. **Key Low-Level Platform Mechanics:**
-   - **QNX UEFI Fixed `ImageBase`:** `mkifsf_uefi` outputs `IMAGE_FILE_RELOCS_STRIPPED` PE32+ executables at the `[image=...]` address. `[image=64m]` (`0x4000000`) avoids collisions with OVMF low-memory allocations.
-   - **Q35 AHCI PCIe MSI:** Under QEMU `-machine q35`, `devb-ahci` requires `/lib/dll/pci` resolving to `pci_cap-0x05.so` so AHCI operates with PCIe MSI interrupts instead of stalled legacy INTx.
-   - **QNX `libpci` vs. `i6300esb` Config Access Widths:** QNX's `pci_hw-Intel_x86.so` widens `pci_device_cfg_rd8`/`wr8`/`rd16` to 32-bit DWORD cycles, whereas QEMU's `wdt_i6300esb.c` enforces strict `len == 1` (`0x68`) and `len == 2` (`0x60`) config accesses. Plexor uses `libpci` for PCI BDF discovery and BAR0 MMIO mapping, paired with exact 8/16-bit x86 PCI Configuration Mechanism #1 I/O (`<hw/inout.h>`) encapsulated inside the `i6300esb` HAL driver.
+1. **Early-Boot Arming (Fail-Closed):** `BOOTX64.EFI` arms the Intel `i6300esb` PCI watchdog (`VID=0x8086, DID=0x25AB`) before calling `LoadImage`/`StartImage` on every `TRIAL` boot, then reads back the enable, lock, and reset bits to verify configuration. `plexor-verify` also requires an active reset-capable watchdog during a trial. If arming fails or the watchdog is absent on a trial boot, `BOOTX64.EFI` fails closed and rolls back to `active_slot` rather than booting an unguarded candidate.
+2. **Hardware Reset Attribution:** On boot, `BOOTX64.EFI` checks `ESB_RELOAD_REG` (`0x0C`) bits 9/12 (`previous_reboot_flag`), clears the latch, and sets `PLEXOR_LBF_WDT_RESET_SEEN` in `PLEXOR_META` so QNX records hardware-watchdog rollbacks explicitly.
+3. **Platform Mechanics:**
+   - **QNX UEFI Fixed `ImageBase`:** `mkifsf_uefi` outputs `IMAGE_FILE_RELOCS_STRIPPED` PE32+ binaries at the `[image=...]` base address. `[image=64m]` (`0x4000000`) avoids collisions with OVMF low-memory allocations, and `bootx64.c` checks staging buffers for overlap before calling `LoadImage`.
+   - **Q35 AHCI PCIe MSI:** Under QEMU `-machine q35`, `devb-ahci` needs `/lib/dll/pci` resolving to `pci_cap-0x05.so` so AHCI uses PCIe MSI interrupts instead of stalled legacy INTx.
+   - **QNX `libpci` vs. `i6300esb` Config Widths:** QNX's `pci_hw-Intel_x86.so` widens `pci_device_cfg_rd8`/`wr8`/`rd16` to 32-bit DWORD cycles, which QEMU's `wdt_i6300esb.c` ignores because it checks exact widths (`len == 2` on `0x60`, `len == 1` on `0x68`). Plexor uses `libpci` for PCI BDF lookup and BAR0 MMIO mapping, paired with exact 8/16-bit x86 PCI Configuration Mechanism #1 I/O (`<hw/inout.h>`) inside the `i6300esb` driver.
 
 ---
 
@@ -157,37 +153,36 @@ The startup script in the boot image mounts the selected QNX6 filesystem read-on
 
 ### Protected Failure Modes
 
-- **Interrupted update.** Until both inactive images verify and the trial record is durable, the previous boot selection remains authoritative. The QEMU power-cut test terminates the VM mid-write and compares the full active boot and filesystem partitions before and after the interruption. It also checks a pre-existing file on `/data` after reboot.
-- **Interrupted metadata write.** The previous record remains available when a torn write damages only the other copy. This assumes independent blocks and storage that honors flushes. If neither copy validates, firmware reports that recovery is required.
-- **Tampered bundle.** Invalid Ed25519 headers are rejected before disk writes. Payload SHA-256 mismatches can leave inactive bytes modified, but never stage the failed transfer.
-- **Failed trial.** A stalled startup or failed health check leaves the watchdog armed. After the trial allowance is exhausted, the switcher restores the last confirmed OS.
-- **Downgrades.** The agent rejects a signed release with an epoch below the minimum recorded in `PLEXOR_META`. This assumes a trusted signing key and boot records protected from direct modification.
+- **Interrupted update:** Until both inactive images verify and the trial record is durable, the previous boot selection remains authoritative. The QEMU power-cut test terminates the VM mid-write, compares both full active partitions before and after, and checks a pre-existing file on `/data` after cold boot.
+- **Interrupted metadata write:** The previous record stays usable when a torn write damages only the other copy, assuming independent blocks and storage that honors flushes. If neither copy validates, firmware stops with `recovery required`.
+- **Tampered bundle:** Invalid Ed25519 headers are rejected before any disk write. Payload SHA-256 mismatches may leave bytes in the inactive slot modified, but never stage the failed transfer.
+- **Failed trial:** A stalled startup or failed health check leaves the watchdog armed. Once trial attempts reach zero, the switcher restores the last confirmed OS.
+- **Downgrades:** `plexord` rejects signed releases whose epoch is below `min_epoch` in `PLEXOR_META`, assuming a trusted signing key and boot records protected from unauthorized modification.
 
-### Network and deployment boundary
+### Network & Deployment Boundary
 
-The console and guest HTTP controls are for an isolated development machine. Docker publishes them only on host loopback. A bundle signature authorizes image content. HTTP itself does not authenticate callers, including reboot and fault-injection requests. Deployments must isolate these controls or put them behind authenticated transport. Each interactive `make run-*` launch starts from a copy of the factory disk. A reboot within that session preserves its changes.
+The console and guest HTTP endpoints are built for an isolated development machine and bind only to host loopback. Bundle signatures authorize image content; HTTP itself does not authenticate callers, including reboot and fault-injection requests. Production deployments must isolate these controls or place them behind authenticated transport. Each `make run-*` session starts from a fresh copy of the baseline disk; reboots inside that session keep their changes.
 
-### Explicitly Out of Scope (Not Claimed)
-- Physical corruption or replacement of host UEFI firmware (`OVMF` / SPI flash) or `BOOTX64.EFI` on the ESP (Plexor never writes to the ESP during updates).
-- Hardware failure of the underlying storage medium (SSD/eMMC death) or physical JTAG/DMA attacks.
-- Non-x86_64 bootloaders (ARM64/U-Boot) in the reference binary distribution — supported architecturally via the shared `PLEXOR_META` ABI and HAL interfaces, without shipped board binaries yet.
+### Out of Scope (Not Claimed)
+- Physical replacement or corruption of host UEFI firmware (`OVMF` / SPI flash) or `BOOTX64.EFI` on the ESP.
+- Underlying flash/disk hardware death or physical JTAG/DMA attacks.
+- Non-x86_64 bootloaders (ARM64/U-Boot) in the reference binaries — supported architecturally via `PLEXOR_META` and `plexor_wdt_ops_t`, without shipped board binaries yet.
 
 ---
 
-## 7. Build Environment & Docker Strategy
+## 7. Build Environment & Docker Boundary
 
-- **Mandatory Containerized Toolchain:** All builds, Mission Control UI bundling, and QEMU verification tests run **exclusively** inside the version-pinned **`Dockerfile`** (Ubuntu 24.04 with `clang`, `lld`, `mtools`, `dosfstools`, `parted`, `openssl`, `python3`, `bun` 1.4.5 with pre-baked Mission Control Console dependencies, `qemu-system-x86`, `ovmf`). Running `make` on the host transparently dispatches into Docker via `tools/docker-dev.sh`, eliminating distro-specific toolchain and OVMF path drift across Linux and WSL2.
-- **Host vs. Target Split:** QNX SDP 8.0 (`qcc`, `mkifs`, `mkqnx6fsimg`) compiles all QNX target artifacts inside the container using the host's read-only SDP mount.
-- **License / EULA Compliance:** Neither `~/qnx800` nor `~/.qnx` is ever copied into a Docker image or committed to Git. `tools/docker-dev.sh` bind-mounts both `~/qnx800` (`/opt/qnx800:ro`) and `~/.qnx` (`/opt/qnx-cfg-ro:ro`) strictly read-only at runtime, copies `~/.qnx` into an ephemeral container-local `/tmp/qnx-home/.qnx` so QNX license lockfiles never modify host state, maps the caller's UID/GID (zero root-owned artifacts), and passes `/dev/kvm` automatically when available.
-- **Zero-Root QEMU:** Uses `-netdev user,hostfwd=...` — never requires `sudo`, `brctl`, `virbr0`, or host bridge configuration.
+- **Containerized Toolchain:** All builds, console UI bundling, and QEMU tests run inside the pinned **`Dockerfile`** (Ubuntu 24.04 with `clang`, `lld`, `mtools`, `dosfstools`, `parted`, `openssl`, `python3`, `bun` 1.4.5, `qemu-system-x86`, `ovmf`). Running `make` on the host dispatches into Docker via `tools/docker-dev.sh`.
+- **Host vs. Target Split:** QNX SDP 8.0 (`qcc`, `mkifs`, `mkqnx6fsimg`) compiles all QNX target artifacts inside the container from the host's read-only SDP mount.
+- **License / EULA Compliance:** Neither `~/qnx800` nor `~/.qnx` is copied into Docker images or committed to Git. `tools/docker-dev.sh` mounts both read-only at runtime, copies `~/.qnx` into an ephemeral container-local `/tmp/qnx-home/.qnx` so QNX lockfiles never touch host files, maps the caller's UID/GID, and passes `/dev/kvm` when available.
+- **Rootless QEMU:** Uses `-netdev user,hostfwd=...` — never requires `sudo` or host bridge interfaces.
 
 ---
 
 ## 8. Code Quality Standards
 
-Review changes against these requirements.
-1. **Strict compilation:** `-std=c11` (or `-std=gnu11` on QNX) with `-Wall -Wextra -Werror`. Zero warnings across `clang`, `qcc`, and `mkifs`.
-2. **Explicit ABI contracts:** All on-disk and wire structs are `packed`, fixed-width (`stdint.h`), versioned, CRC/hash-protected, and guarded by `_Static_assert` size checks.
-3. **Bounded failure handling:** Check I/O, allocation, PCI, crypto and system call results. Stop on ambiguous slot selection or invalid metadata.
-4. **Clear, focused modules:** Small, single-responsibility files with comments explaining *invariants and rationale* (e.g., PCI config access widths, ping-pong write ordering), not obvious syntax.
-5. **Target verification.** Exercise boot switching, watchdog rollback, interrupted writes and signature rejection in live QEMU and OVMF tests.
+1. **Strict compilation:** `-std=c11` (host/UEFI) or `-std=gnu11` (QNX) with `-Wall -Wextra -Werror`. Zero warnings across `clang`, `qcc`, and `mkifs`.
+2. **Explicit ABI contracts:** On-disk and wire structs are `packed`, fixed-width (`stdint.h`), versioned, CRC/hash-protected, and guarded by `_Static_assert` size checks.
+3. **Fail-closed error handling:** Check every I/O, allocation, PCI, crypto, and syscall return value; halt or roll back on ambiguous state or corrupt metadata.
+4. **Clear, focused modules:** Small, single-responsibility files with concise comments explaining *invariants and why*, not obvious syntax.
+5. **Hardware-in-the-loop verification:** Exercise slot switching, watchdog rollback, interrupted writes, and signature rejection in live QEMU + OVMF tests.

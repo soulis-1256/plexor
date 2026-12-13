@@ -529,7 +529,7 @@ def test_6_tampered_bundle_rejection() -> None:
         code, result = http_request(port, "/update", method="POST", data=bytes(partial))
         assert code == 400 and result["error"] == "invalid_bundle_header", (code, result)
 
-        # 6a: Tampered signature MUST be rejected with 403 BEFORE writing disk
+        # 6a: Tampered signature must be rejected with 403 before any disk write
         code, body = http_request(port, "/update", method="POST", data=bytes(bad_sig_bundle))
         assert code == 403 and body.get("error") == "invalid_ed25519_signature", (code, body)
         code_s, st = http_request(port, "/status")
@@ -539,7 +539,7 @@ def test_6_tampered_bundle_rejection() -> None:
         # Verify zero sectors of IFS_B were modified after 403 rejection
         assert sha256_disk_slice(disk, ifs_b_off, ifs_b_len) == ifs_b_hash_before, "IFS_B modified despite 403!"
 
-        # 6b: Tampered payload after valid header MUST fail SHA-256 check with 422 without changing PLEXOR_META
+        # 6b: Tampered payload after valid header must fail SHA-256 with 422 without changing PLEXOR_META
         code2, body2 = http_request(port, "/update", method="POST", data=bytes(bad_payload_bundle))
         assert code2 == 422 and body2.get("error") == "ifs_sha256_mismatch", (code2, body2)
         code_s2, st2 = http_request(port, "/status")
@@ -606,7 +606,7 @@ def test_7_live_ota_a_to_b_and_downgrade_rejection() -> None:
         assert s1["meta"]["min_epoch"] == 2 and s1["watchdog"]["enabled"] is False, s1
         print(f"  Live A->B upgrade confirmed in {time.monotonic() - t0:.1f}s! Slot B v2.0.0 CONFIRMED, min_epoch=2")
 
-        # Anti-downgrade test: validly signed v1.0.0 (epoch=1 < min_epoch=2) MUST be rejected with 409!
+        # Anti-downgrade test: validly signed v1.0.0 (epoch=1 < min_epoch=2) must be rejected with 409
         c_dg, dg_body = http_request(port, "/update", method="POST", data=v1_downgrade_bundle, timeout=30.0)
         assert c_dg == 409 and "downgrade_rejected" in dg_body.get("error", ""), (c_dg, dg_body)
         c2, s2 = http_request(port, "/status")
@@ -898,7 +898,7 @@ def test_11_live_ota_a_to_b_to_a_roundtrip() -> None:
         assert s2["meta"]["min_epoch"] == 3 and s2["meta"]["slot_a_epoch"] == 3 and s2["meta"]["slot_b_epoch"] == 2, s2
         assert s2["watchdog"]["enabled"] is False, s2
 
-        # Monotonic anti-downgrade check: previously valid v2.0.0 (epoch=2 < min_epoch=3) MUST now be rejected (409)
+        # Anti-downgrade check: previously valid v2.0.0 (epoch=2 < min_epoch=3) must now be rejected (409)
         c_dg, dg_body = http_request(port, "/update", method="POST", data=v2_bundle, timeout=30.0)
         assert c_dg == 409 and "downgrade_rejected" in dg_body.get("error", ""), (c_dg, dg_body)
 

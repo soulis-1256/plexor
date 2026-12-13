@@ -10,7 +10,7 @@
  *   5. Local HTTP OTA endpoint (127.0.0.1:<port> GET /health) reachability check
  *   6. Sorted, per-hook timeout-bounded executable hooks in checks.d/
  *
- * Only if 100% of checks pass does plexor-verify write "commit" to /dev/ota/ctl
+ * Only if every check passes does plexor-verify write "commit" to /dev/ota/ctl
  * (which persists PLEXOR_META and disarms the hardware WDT) and exit 0, leaving
  * zero extra resident processes or periodic wakeups on the RTOS. On any check
  * failure or hook timeout, it exits non-zero without committing so the armed
@@ -301,7 +301,7 @@ static int parse_ota_status(ota_status_summary_t *out)
                                  out->running_slot, sizeof(out->running_slot)) != 0) {
         return -1;
     }
-    /* Restrict meta field search strictly before "copies":[ so stale copy fields cannot alias */
+    /* Search meta fields before "copies":[ so stale copy entries cannot match */
     if (extract_json_str_bounded(meta_pos, copies_pos, "\"active_slot\":\"",
                                  out->active_slot, sizeof(out->active_slot)) != 0 ||
         extract_json_str_bounded(meta_pos, copies_pos, "\"state\":\"",
@@ -538,7 +538,7 @@ static int run_checks_dir(const char *dir_path, char expected_slot, int timeout_
 
     int rc = 0;
     for (size_t i = 0; i < count; i++) {
-        /* Pet hardware WDT strictly on forward progress between bounded hooks */
+        /* Pet hardware watchdog only on forward progress between hooks */
         (void)write_ota_ctl("pet\n");
 
         char full[PATH_MAX];

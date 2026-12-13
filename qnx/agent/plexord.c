@@ -9,7 +9,7 @@
  *        POST /update[?reboot=1]  - Streaming signed .pxb bundle verifier & inactive-slot flasher
  *        POST /reboot             - Clean filesystem sync & system reboot
  *
- * Daemonization (-b) binds and listens on TCP BEFORE forking, then attaches
+ * Daemonization (-b) binds and listens on TCP before forking, then attaches
  * /dev/ota/status + /dev/ota/ctl and spawns the resource manager dispatch
  * thread inside the daemon process (avoiding POSIX fork-after-pthread hazards).
  */
@@ -582,7 +582,7 @@ int main(int argc, char **argv)
            (unsigned)port, plexor_slot_char(running_slot), disk_dev, pubkey_path);
     fflush(stdout);
 
-    /* Fork BEFORE attaching /dev/ota nodes and spawning threads */
+    /* Fork before attaching /dev/ota nodes and spawning threads */
     if (background && daemonize_after_listen() != 0) {
         close(lfd);
         return 1;

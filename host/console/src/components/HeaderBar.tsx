@@ -55,7 +55,7 @@ export function HeaderBar(props: HeaderBarProps) {
         <Tooltip
           placement="bottom"
           align="center"
-          text="Reference target emulated locally on QEMU Q35 with OVMF UEFI and an Intel i6300esb PCI watchdog."
+          text="Running locally on QEMU Q35 with OVMF UEFI and an emulated Intel i6300esb PCI watchdog."
         >
           <span class="mast-target mono">QEMU Q35 · OVMF · i6300esb</span>
         </Tooltip>
@@ -65,7 +65,7 @@ export function HeaderBar(props: HeaderBarProps) {
         <Tooltip
           placement="bottom"
           align="center"
-          text="Paces live OTA writes so you can watch each phase in real time. Turn off for unthrottled wire speed."
+          text="Slows down update writes so you can follow each step. Turn off for full speed."
         >
           <Switch
             class="mast-pace"
@@ -77,7 +77,7 @@ export function HeaderBar(props: HeaderBarProps) {
       </div>
 
       <div class="mast-right">
-        <Tooltip placement="bottom" align="center" text="Current QNX target state">
+        <Tooltip placement="bottom" align="center" text="Current QNX VM state">
           <div class="mast-status">
             <span class={`sig-dot dot-${statusInfo().tone}`} />
             <span>{statusInfo().label}</span>
@@ -87,7 +87,7 @@ export function HeaderBar(props: HeaderBarProps) {
         <Tooltip
           placement="bottom"
           align="center"
-          text={isOffOrCut() ? 'Cold-boot QNX target' : 'Clean reboot QNX target'}
+          text={isOffOrCut() ? 'Cold-boot QNX' : 'Reboot QNX'}
         >
           <button
             type="button"
@@ -103,7 +103,7 @@ export function HeaderBar(props: HeaderBarProps) {
         <Tooltip
           placement="bottom"
           align="center"
-          text="Restore clean v1 disk and cold-boot Slot A"
+          text="Reset to a clean v1 disk and boot Slot A"
         >
           <button
             type="button"

@@ -32,7 +32,7 @@
     devb-ahci blk cache=16M,auto=partition
     waitfor /dev/hd0 8
 
-    # Run POSIX ksh init script so mount/network/daemon failures abort BEFORE committing slot
+    # Run ksh init script so mount, network, or daemon failures stop before commit
     /bin/sh /proc/boot/slot-init.sh @VERSION@
 
     [+session] ksh -i &

@@ -184,7 +184,7 @@ int main(int argc, char **argv)
             return 1;
         }
 
-        /* Pet WDT first, persist PLEXOR_META commit, then disarm WDT strictly after fsync */
+        /* Pet watchdog first, sync PLEXOR_META commit, then disarm watchdog */
         const plexor_wdt_ops_t *ops = NULL;
         plexor_wdt_t *w = NULL;
         int wdt_open = (plexor_wdt_open_default(&ops, &w) == 0);

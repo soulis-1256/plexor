@@ -4,7 +4,7 @@
 # Detects the UEFI-booted slot dynamically from PLEXOR_META, resolves the
 # matching ROOT_A/ROOT_B and DATA partitions by GPT Unique GUID, brings up
 # entropy, io-sock/VirtIO networking, DHCP, and plexord (/dev/ota + HTTP :8080)
-# BEFORE committing the slot and disarming the hardware watchdog.
+# before committing the slot and disarming the hardware watchdog.
 set -e
 
 SLOT="$(plexor-wdt booted-slot)"
@@ -50,7 +50,7 @@ dhcpcd -4 -A -L -t 10 -w -f /system/etc/dhcpcd.conf -c /system/etc/dhcpcd-hook.s
 echo "qnx[${SLOT}]: network vtnet0 configured"
 ifconfig vtnet0
 
-# Start Plexor OTA resource manager (/dev/ota/* + HTTP :8080; binds BEFORE daemonizing)
+# Start Plexor OTA resource manager (/dev/ota/* + HTTP :8080; binds before daemonizing)
 plexord -b -s "${SLOT}" -p 8080 -k /system/etc/plexor_pub.pem
 waitfor /dev/ota/status 5
 

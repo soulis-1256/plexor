@@ -217,7 +217,7 @@ plexor_ota_err_t plexor_ota_install_stream(
         return out->err;
     }
 
-    /* 2. Read fixed 256-byte bundle header BEFORE touching any disk sector */
+    /* 2. Read the 256-byte bundle header before touching any disk sector */
     plexor_bundle_hdr_t hdr;
     if (read_fn(stream_ctx, &hdr, sizeof(hdr)) != 0) {
         ota_finish_state(ctx, "failed_header_read", NULL);
@@ -241,7 +241,7 @@ plexor_ota_err_t plexor_ota_install_stream(
         return out->err;
     }
 
-    /* 3. Cryptographic Ed25519 signature verification BEFORE opening disk for write */
+    /* 3. Verify the Ed25519 signature before opening the disk for writes */
     if (plexor_bundle_verify_hdr_sig(&hdr, ctx->pubkey_path) != 0) {
         ota_finish_state(ctx, "rejected_invalid_signature", hdr.version_str);
         out->err = PLEXOR_OTA_ERR_BAD_SIGNATURE;
@@ -253,7 +253,7 @@ plexor_ota_err_t plexor_ota_install_stream(
     copy_str_safe(ctx->prog.last_version, sizeof(ctx->prog.last_version), hdr.version_str);
     pthread_mutex_unlock(&ctx->lock);
 
-    /* 4. Resolve inactive GPT partitions & check anti-downgrade epoch BEFORE writing */
+    /* 4. Resolve inactive GPT partitions and check the anti-downgrade epoch */
     uint8_t target_slot = (ctx->running_slot == PLEXOR_SLOT_A) ? PLEXOR_SLOT_B : PLEXOR_SLOT_A;
     plexor_part_role_t ifs_role  = (target_slot == PLEXOR_SLOT_A) ? PLEXOR_PART_IFS_A  : PLEXOR_PART_IFS_B;
     plexor_part_role_t root_role = (target_slot == PLEXOR_SLOT_A) ? PLEXOR_PART_ROOT_A : PLEXOR_PART_ROOT_B;
@@ -314,7 +314,7 @@ plexor_ota_err_t plexor_ota_install_stream(
         return out->err;
     }
 
-    /* Monotonic anti-downgrade gate: reject any epoch strictly below min_epoch */
+    /* Anti-downgrade check: reject any epoch below min_epoch */
     if (hdr.epoch < pair.current.min_epoch) {
         close(disk_fd);
         ota_finish_state(ctx, "rejected_downgrade", hdr.version_str);
@@ -325,7 +325,7 @@ plexor_ota_err_t plexor_ota_install_stream(
         return out->err;
     }
 
-    /* 5. Stream-flash INACTIVE IFS partition + streaming SHA-256 verification */
+    /* 5. Stream-flash the inactive IFS partition with SHA-256 verification */
     pthread_mutex_lock(&ctx->lock);
     copy_str_safe(ctx->prog.last_result, sizeof(ctx->prog.last_result), "flashing_ifs");
     ctx->prog.total_bytes = (uint64_t)hdr.ifs_size + (uint64_t)hdr.root_size;
@@ -349,7 +349,7 @@ plexor_ota_err_t plexor_ota_install_stream(
         return out->err;
     }
 
-    /* 6. Stream-flash INACTIVE ROOT partition + streaming SHA-256 verification */
+    /* 6. Stream-flash the inactive ROOT partition with SHA-256 verification */
     pthread_mutex_lock(&ctx->lock);
     copy_str_safe(ctx->prog.last_result, sizeof(ctx->prog.last_result), "flashing_root");
     pthread_mutex_unlock(&ctx->lock);
@@ -371,7 +371,7 @@ plexor_ota_err_t plexor_ota_install_stream(
         return out->err;
     }
 
-    /* 7. Atomically stage TRIAL boot strictly to the inactive ping-pong PLEXOR_META copy */
+    /* 7. Stage TRIAL boot in the inactive ping-pong PLEXOR_META copy */
     uint8_t tries = (hdr.tries > 0) ? hdr.tries : PLEXOR_DEFAULT_TRIES;
     plexor_meta_t staged;
     int written_copy = -1;
@@ -431,7 +431,7 @@ int plexor_ota_commit_running(plexor_ota_ctx_t *ctx)
     int saved = errno;
     close(fd);
 
-    /* Disarm hardware WDT strictly AFTER PLEXOR_META commit is persisted to disk */
+    /* Disarm the hardware watchdog only after the commit record is synced to disk */
     if (rc == 0) {
         if (!wdt_open) {
             saved = ENODEV;

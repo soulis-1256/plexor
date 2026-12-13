@@ -9,7 +9,7 @@
  *   QNX's pci_hw-Intel_x86.so widens pci_device_cfg_rd8/wr8/rd16 to 32-bit DWORD
  *   transactions, which QEMU's hw/watchdog/wdt_i6300esb.c ignores because it checks
  *   strict access widths (len == 2 on 0x60, len == 1 on 0x68). Isolating that quirk
- *   inside this HAL driver keeps the rest of Plexor 100% portable.
+ *   inside this HAL driver keeps the rest of Plexor portable.
  */
 
 #include <errno.h>

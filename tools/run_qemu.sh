@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Zero-root, reproducible QEMU launcher for Plexor (QNX 8.0 UEFI A/B + i6300esb hardware watchdog).
-# Runs inside the pinned Plexor Docker container (OVMF paths guaranteed by Dockerfile).
+# Rootless QEMU launcher for Plexor (QNX 8.0 UEFI A/B + i6300esb watchdog).
+# Runs inside the Plexor Docker container with container-provided OVMF paths.
 set -euo pipefail
 
 if [ "${PLEXOR_IN_DOCKER:-0}" != "1" ]; then

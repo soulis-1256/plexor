@@ -4,10 +4,10 @@
  * Transport-independent core shared by HTTP POST /update (plexord) and /dev/ota/ctl.
  * Enforces strict fail-closed verification order:
  *   1. Header magic/version/size bounds
- *   2. OpenSSL 3 Ed25519 signature over signed 192-byte header (BEFORE touching disk)
- *   3. Anti-downgrade monotonic epoch check against PLEXOR_META.min_epoch (BEFORE touching disk)
- *   4. Streaming SHA-256 + raw pwrite + fsync strictly to INACTIVE GPT IFS & ROOT partitions
- *   5. Atomic ping-pong TRIAL transition in PLEXOR_META strictly to the inactive copy
+ *   2. OpenSSL 3 Ed25519 signature over the 192-byte header (before disk writes)
+ *   3. Anti-downgrade epoch check against PLEXOR_META.min_epoch (before disk writes)
+ *   4. Streaming SHA-256 + raw pwrite + fsync to inactive GPT IFS & ROOT partitions
+ *   5. Ping-pong TRIAL transition written to the inactive PLEXOR_META copy
  */
 
 #ifndef PLEXOR_OTA_H

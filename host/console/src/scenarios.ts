@@ -18,43 +18,43 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     tabLabel: 'Update',
     title: 'Safe OS Update',
     whatItTests:
-      'Streams a signed QNX release strictly into the spare slot while the running slot stays at 0 MiB, boots it under the hardware watchdog, verifies health, and commits.',
+      'Writes a signed QNX update to the spare slot without touching the running system, boots it under the hardware watchdog, runs health checks, and locks it in.',
     nextId: '02_security',
   },
   {
     id: '02_security',
     num: '02',
     tabLabel: 'Security',
-    title: 'Tamper & Downgrade Gate',
+    title: 'Signature & Downgrade Check',
     whatItTests:
-      'Sends a forged Ed25519 signature and an older v1 release. Plexor rejects both from the 256-byte header (HTTP 403 / 409) with 0 MiB written to disk.',
+      'Sends a bundle with a forged signature and an older v1 release. Both are rejected from the 256-byte header before anything touches disk.',
     nextId: '03_hang',
   },
   {
     id: '03_hang',
     num: '03',
     tabLabel: 'Hang',
-    title: 'Early Boot Rollback',
+    title: 'Boot Stall Recovery',
     whatItTests:
-      'Deploys a signed QNX image that stalls during early startup. The UEFI-armed hardware watchdog counts down, resets the machine, and restores the confirmed slot.',
+      'Installs a signed image that stalls during early startup. The watchdog armed by UEFI runs out, resets the machine, and boots back into the working slot.',
     nextId: '04_selftest',
   },
   {
     id: '04_selftest',
     num: '04',
     tabLabel: 'Self-Test',
-    title: 'Failed Self-Test Rollback',
+    title: 'Failed Health Check',
     whatItTests:
-      'Deploys a bootable OS whose post-boot app self-test fails. The one-shot verifier vetoes commit and leaves the watchdog armed to trigger automatic rollback.',
+      'Installs an OS that boots cleanly but fails its post-boot app check. Plexor skips the commit and lets the watchdog roll back automatically.',
     nextId: '05_powercut',
   },
   {
     id: '05_powercut',
     num: '05',
     tabLabel: 'Power Cut',
-    title: 'Mid-Update Power Cut',
+    title: 'Mid-Update Power Loss',
     whatItTests:
-      'Cuts VM power abruptly 14 MiB into writing the spare slot. Power back on to confirm the running slot, version, and boot record stayed untouched.',
+      'Cuts power to the VM 14 MiB into writing the spare slot. Turn it back on to verify the running slot and boot records were not touched.',
     nextId: null,
   },
 ];

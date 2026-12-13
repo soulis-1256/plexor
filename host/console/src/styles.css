@@ -80,9 +80,7 @@ select:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-/* ==========================================================================
-   MOTION — ACTIVE WRITE STRIPES, SPINNER & DRAWER ENTRANCE
-   ========================================================================== */
+/* Animations */
 
 @keyframes mv {
   to {
@@ -244,9 +242,7 @@ select:focus-visible {
   }
 }
 
-/* ==========================================================================
-   ROOT SHELL — EDGE-TO-EDGE ZERO-SHIFT GRID
-   ========================================================================== */
+/* Root layout */
 
 .editorial-shell {
   display: grid;
@@ -264,9 +260,7 @@ select:focus-visible {
   overflow: hidden;
 }
 
-/* ==========================================================================
-   ROW 1: BORDERLESS HEADER BAR (52px FIXED)
-   ========================================================================== */
+/* Header bar */
 
 .masthead {
   display: flex;
@@ -530,9 +524,7 @@ select:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-/* ==========================================================================
-   ROW 2: DESIGN 1 — DISK STRIP + METRICS + EVENT LEDGER
-   ========================================================================== */
+/* Main stage: disk strip, metrics, and event ledger */
 
 .stage-d1 {
   display: grid;
@@ -1449,9 +1441,7 @@ select:focus-visible {
   font-weight: 600;
 }
 
-/* ==========================================================================
-   ROW 3: UNIFIED BORDERLESS LOWER CONTROL DECK (ZERO SHIFT ON TAB SWITCH)
-   ========================================================================== */
+/* Lower scenario control deck */
 
 .control-deck {
   display: flex;
@@ -1752,9 +1742,7 @@ select:focus-visible {
   color: var(--ok);
 }
 
-/* ==========================================================================
-   TECHNICAL INSPECTOR — NATIVE FLOATING SLIDE-OVER SHEET
-   ========================================================================== */
+/* Inspector drawer */
 
 .drawer-backdrop {
   position: fixed;
@@ -2275,9 +2263,7 @@ select:focus-visible {
   text-overflow: ellipsis;
 }
 
-/* ==========================================================================
-   RESPONSIVE FALLBACK (< 1040px)
-   ========================================================================== */
+/* Responsive layout (< 1040px) */
 
 @media (max-width: 1040px) {
   .editorial-shell,

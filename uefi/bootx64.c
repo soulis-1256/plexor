@@ -7,9 +7,9 @@
  *   2. Locate raw GPT partition PLEXOR_META by unique partition GUID.
  *   3. Read dual ping-pong metadata blocks (Copy 0 @ LBA 0, Copy 1 @ LBA 8),
  *      validating magic, version, bounds, and IEEE CRC32.
- *   4. Execute A/B state transition (trial decrement or automatic rollback),
- *      updating ONLY the older ping-pong copy + flushing disk blocks.
- *   5. Arm i6300esb hardware watchdog BEFORE LoadImage/StartImage on trial boots.
+ *   4. Run A/B state transition (trial decrement or rollback), updating only
+ *      the older ping-pong copy and flushing disk blocks.
+ *   5. Arm the i6300esb hardware watchdog before LoadImage/StartImage on trials.
  *   6. Read the target QNX 8.0 UEFI IFS directly from raw GPT partition IFS_A or IFS_B
  *      (zero FAT32 ESP writes during OTA), validate its PE32+ header, and chainload it.
  */
@@ -125,7 +125,7 @@ static void put_hex64(uint64_t val)
     puts_ascii(out);
 }
 
-/* ---------- Intel 6300ESB PCI Watchdog Driver (UEFI PCI I/O) ---------- */
+/* Intel 6300ESB PCI watchdog driver (UEFI PCI I/O) */
 
 static EFI_PCI_IO_PROTOCOL *find_i6300esb(EFI_BOOT_SERVICES *bs)
 {
@@ -235,7 +235,7 @@ static int i6300esb_arm(EFI_PCI_IO_PROTOCOL *pci, uint32_t timeout_sec)
     return 0;
 }
 
-/* ---------- GPT Partition Discovery (Unique Partition GUID) ---------- */
+/* GPT partition discovery by Unique Partition GUID */
 
 static uint16_t dp_node_len(const EFI_DEVICE_PATH_PROTOCOL *dp)
 {
@@ -296,7 +296,7 @@ static EFI_BLOCK_IO_PROTOCOL *find_gpt_partition_by_guid(
     return found;
 }
 
-/* ---------- Ping-Pong PLEXOR_META Block I/O ---------- */
+/* Ping-pong PLEXOR_META block I/O */
 
 static EFI_STATUS meta_read_copy(EFI_BLOCK_IO_PROTOCOL *bio, int copy_idx, plexor_meta_t *out, uint8_t *io_buf)
 {
@@ -354,7 +354,7 @@ static EFI_STATUS persist_transition(EFI_BLOCK_IO_PROTOCOL *bio, int *active_cop
     return EFI_SUCCESS;
 }
 
-/* ---------- Raw GPT IFS_A / IFS_B PE32+ Validation & Loading ---------- */
+/* Raw GPT IFS_A / IFS_B PE32+ validation and loading */
 
 typedef struct {
     uint64_t image_base;
@@ -529,7 +529,7 @@ static void halt_for_watchdog_if_armed(EFI_BOOT_SERVICES *bs, int arm_watchdog)
     }
 }
 
-/* ---------- Entry Point ---------- */
+/* Entry point */
 
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
 {

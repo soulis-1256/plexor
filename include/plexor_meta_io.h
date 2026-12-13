@@ -3,7 +3,7 @@
  *
  * Works identically on QNX raw disks (/dev/hd0) and host GPT disk images or raw meta files.
  * Enforces the ping-pong invariant: every state transition increments seq, recomputes CRC32,
- * writes strictly to the inactive copy (1 - active_copy), and calls fsync().
+ * writes only to the inactive copy (1 - active_copy), and calls fsync().
  */
 
 #ifndef PLEXOR_META_IO_H
@@ -30,7 +30,7 @@ int plexor_meta_io_resolve(int fd, uint64_t *out_base_offset);
 int plexor_meta_io_read(int fd, uint64_t base_offset, plexor_meta_pair_t *out);
 
 /*
- * Write a new metadata state strictly to the inactive ping-pong copy.
+ * Write a new metadata record to the inactive ping-pong copy.
  * Automatically bumps seq, computes CRC32, pads to 4 KiB, pwrites, and fsyncs.
  * Sets *out_written_copy (if non-NULL) to 0 or 1.
  */
@@ -52,7 +52,7 @@ int plexor_meta_io_init_file(
     uint32_t ifs_b_size
 );
 
-/* Stage a TRIAL boot for target_slot (writing strictly to the inactive ping-pong copy) */
+/* Stage a TRIAL boot for target_slot in the inactive ping-pong copy */
 int plexor_meta_io_stage_trial(
     int fd,
     uint64_t base_offset,
@@ -67,7 +67,7 @@ int plexor_meta_io_stage_trial(
 );
 
 /*
- * Commit target_slot as CONFIRMED (writing strictly to the inactive ping-pong copy).
+ * Commit target_slot as CONFIRMED in the inactive ping-pong copy.
  * Sets *out_changed = 1 if a disk write was performed, or 0 if already confirmed on target_slot.
  */
 int plexor_meta_io_commit(
