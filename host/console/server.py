@@ -522,7 +522,8 @@ class MissionControlController:
                 event_detail or f"VM killed abruptly · last running Slot {running_slot}",
             )
 
-        self._refresh_disk_meta()
+        if fresh_meta is None:
+            self._refresh_disk_meta()
         self._broadcast("serial", {"line": line})
         self.broadcast_state()
 
@@ -953,6 +954,8 @@ class MissionControlController:
                 ev_title = f"Refused with HTTP {http_status}"
                 ev_detail = err_detail
 
+        fresh_meta = inspect_disk_meta(WORK_DISK) if ok else None
+
         with self._lock:
             self._ota_pushing = False
             self._transfer["active"] = False
@@ -961,6 +964,10 @@ class MissionControlController:
             self._transfer["phase"] = "staged" if ok else "rejected"
             self._transfer["last_http_status"] = http_status
             self._transfer["last_message"] = msg
+            if fresh_meta is not None:
+                self._disk_meta = fresh_meta
+                if self._target_status is not None:
+                    self._target_status = {**self._target_status, "meta": dict(fresh_meta)}
             if ok:
                 # Successful full flash clears any prior interrupted-write stain on target_slot
                 if self._disk_stain["slot"] == target_slot:
@@ -995,7 +1002,8 @@ class MissionControlController:
                     f"Bootloader tries Slot {staged_slot} once under hardware watchdog",
                 )
 
-        self._refresh_disk_meta()
+        if fresh_meta is None:
+            self._refresh_disk_meta()
         self._broadcast("serial", {"line": line})
         self.broadcast_state()
 
@@ -1306,6 +1314,10 @@ class MissionControlController:
                     if code == 200:
                         with self._lock:
                             if self._proc is proc and self._reboot_epoch == req_epoch:
+                                cur_seq = int((self._disk_meta or {}).get("seq", 0))
+                                new_seq = int(st.get("meta", {}).get("seq", 0))
+                                if new_seq < cur_seq:
+                                    continue
                                 meta_state = str(st.get("meta", {}).get("state", "UNKNOWN"))
                                 # The HTTP listener starts before health checks, even on a cold boot.
                                 if self._vm_state == "booting" and (
@@ -1333,6 +1345,8 @@ class MissionControlController:
                                         self._boot_pipeline["wdt_reset_seen"] = False
                                         self._boot_pipeline["rollback_triggered"] = False
                                         self._trial_committed = False
+                                        if self._transfer["phase"] == "staged":
+                                            self._transfer["phase"] = "idle"
                                         self._last_boot_reason = "online"
                                         run_slot = str(st.get("running_slot", "A"))
                                         run_ver = format_short_ver(str(st.get("version", "?")))

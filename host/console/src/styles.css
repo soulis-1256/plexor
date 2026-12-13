@@ -82,44 +82,19 @@ select:focus-visible {
 
 /* Animations */
 
-@keyframes mv {
-  to {
-    background-position: 23px 0;
-  }
-}
-
 @keyframes spin {
   to {
     transform: rotate(360deg);
   }
 }
 
-@keyframes live-breathe {
+@keyframes dot-pulse {
   0%,
   100% {
-    opacity: 0.95;
-    transform: scale(1);
-    box-shadow: 0 0 0 0 rgba(230, 234, 237, 0.36);
+    opacity: 1;
   }
   50% {
-    opacity: 0.45;
-    transform: scale(0.86);
-    box-shadow: 0 0 0 5px rgba(230, 234, 237, 0);
-  }
-}
-
-@keyframes live-beacon {
-  0% {
-    opacity: 1;
-    box-shadow: 0 0 0 0 var(--pulse-ring, rgba(56, 189, 248, 0.58));
-  }
-  70% {
-    opacity: 0.58;
-    box-shadow: 0 0 0 7px rgba(56, 189, 248, 0);
-  }
-  100% {
-    opacity: 1;
-    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0);
+    opacity: 0.34;
   }
 }
 
@@ -214,7 +189,6 @@ select:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .busy,
   .spin,
   .status-pulse,
   .ledger-live-dot,
@@ -329,6 +303,7 @@ select:focus-visible {
 .mast-target {
   display: inline-flex;
   align-items: center;
+  gap: 8px;
   height: 28px;
   padding: 0 4px;
   font-size: 12px;
@@ -377,7 +352,7 @@ select:focus-visible {
   font: 500 12.5px/1.42 var(--font-sans);
   letter-spacing: 0;
   text-transform: none;
-  white-space: normal;
+  white-space: pre-line;
   text-align: left;
   pointer-events: none;
   opacity: 0;
@@ -418,49 +393,24 @@ select:focus-visible {
   transition-delay: 240ms;
 }
 
-.mast-status {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  width: 142px;
-  height: 28px;
-  padding: 0 11px;
-  margin-right: 4px;
-  border-radius: 0;
-  background: color-mix(in srgb, var(--ink) 5%, transparent);
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
 .sig-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 0;
   flex-shrink: 0;
+  transition: background-color 180ms ease;
 }
 
 .dot-ok {
-  background: var(--ok);
-}
-
-.dot-accent {
-  background: var(--acc);
+  background: #22c55e;
 }
 
 .dot-warn {
   background: var(--warn);
 }
 
-.dot-danger {
-  background: var(--bad);
-}
-
 .dot-muted {
-  background: var(--mut);
+  background: color-mix(in srgb, var(--mut) 60%, transparent);
 }
 
 .mast-btn {
@@ -585,8 +535,7 @@ select:focus-visible {
 }
 
 .boot-rail.is-flowing .rail-origin-dot {
-  --pulse-ring: color-mix(in srgb, var(--rail) 68%, transparent);
-  animation: live-beacon 1.1s ease-out infinite;
+  animation: dot-pulse 1.2s ease-in-out infinite;
 }
 
 .boot-rail.rail-acc {
@@ -780,45 +729,46 @@ select:focus-visible {
 .ledger-live-dot {
   display: inline-block;
   flex-shrink: 0;
-  vertical-align: middle;
 }
 
 .status-pulse {
   width: 7px;
   height: 7px;
   margin-right: 7px;
-  transform: translateY(-1px);
+  vertical-align: middle;
+  position: relative;
+  top: -1px;
 }
 
 .ledger-live-dot {
+  position: absolute;
+  left: -18px;
+  top: 50%;
+  transform: translateY(-50%);
   width: 9px;
   height: 9px;
-  margin-right: 12px;
-  transform: translateY(-3px);
+  background: var(--row-tone);
+  animation: dot-pulse 1.8s ease-in-out infinite;
 }
 
 .pulse-ok {
   background: var(--ok);
-  --pulse-ring: rgba(230, 234, 237, 0.42);
-  animation: live-breathe 2.6s ease-in-out infinite;
+  animation: dot-pulse 2.4s ease-in-out infinite;
 }
 
 .pulse-acc {
   background: var(--acc);
-  --pulse-ring: rgba(56, 189, 248, 0.58);
-  animation: live-beacon 1.05s ease-out infinite;
+  animation: dot-pulse 1.2s ease-in-out infinite;
 }
 
 .pulse-warn {
   background: var(--warn);
-  --pulse-ring: rgba(242, 169, 59, 0.56);
-  animation: live-beacon 1.1s ease-out infinite;
+  animation: dot-pulse 1.2s ease-in-out infinite;
 }
 
 .pulse-bad {
   background: var(--bad);
-  --pulse-ring: rgba(255, 46, 77, 0.65);
-  animation: live-beacon 1.2s ease-out infinite;
+  animation: dot-pulse 1.2s ease-in-out infinite;
 }
 
 .group-head {
@@ -849,6 +799,7 @@ select:focus-visible {
 .slot-meta {
   font-size: 14px;
   color: var(--mut);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -982,12 +933,15 @@ select:focus-visible {
   top: 0;
   bottom: 0;
   opacity: 0.92;
-  transition: width 160ms linear, background-color 240ms ease;
+  transition: background-color 240ms ease;
 }
 
-.bar-fill-write {
+.bar-fill-active {
   z-index: 1;
-  transition: width 55ms linear;
+}
+
+.bar-fill-active.is-streaming {
+  transition: width 55ms linear, background-color 240ms ease;
 }
 
 .bar-fill-cut {
@@ -1013,16 +967,6 @@ select:focus-visible {
 
 .fill-idle {
   background-color: var(--idle);
-}
-
-.busy {
-  background-image: repeating-linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.4) 0 8px,
-    transparent 8px 16px
-  ) !important;
-  background-size: 23px 23px;
-  animation: mv 0.7s linear infinite;
 }
 
 .cut {
@@ -1177,8 +1121,10 @@ select:focus-visible {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  /* Bleed row padding into stage margin so text stays flush with the disk strip above */
-  margin-inline: -6px;
+  /* Bleed row padding into stage margin so text stays flush with the disk strip above
+     while the latest-row square hangs cleanly in the left gutter */
+  margin-left: -20px;
+  margin-right: -6px;
 }
 
 .ledger-live-btn {
@@ -1252,7 +1198,7 @@ select:focus-visible {
   background: transparent;
   text-align: left;
   width: 100%;
-  padding: 5px 6px;
+  padding: 5px 6px 5px 20px;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -1290,6 +1236,8 @@ select:focus-visible {
 }
 
 .ledger-title {
+  position: relative;
+  display: inline-block;
   font-size: clamp(14.5px, 1.35vw, 17px);
   font-weight: 600;
   letter-spacing: -0.015em;
@@ -1357,7 +1305,7 @@ select:focus-visible {
 
 /* Monumental verdict typography on the latest entry — height stays invariant during scroll */
 .ledger-row.is-latest {
-  padding: 8px 6px 6px;
+  padding: 8px 6px 6px 20px;
 }
 
 .ledger-row.is-latest .ledger-title {
@@ -1388,17 +1336,13 @@ select:focus-visible {
   bottom: 0;
   left: 0;
   width: 38%;
-  background: var(--acc);
+  background: var(--row-tone);
   animation: activity-slide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-.ledger-activity-track.activity-warn .ledger-activity-bar {
-  background: var(--warn);
-}
-
-.ledger-activity-track.activity-bad .ledger-activity-bar {
+.ledger-activity-track.activity-wait .ledger-activity-bar {
   width: 100%;
-  background: linear-gradient(90deg, var(--bad), rgba(255, 46, 77, 0.28));
+  background: linear-gradient(90deg, var(--row-tone), color-mix(in srgb, var(--row-tone) 28%, transparent));
   animation: activity-wait 1.35s ease-in-out infinite;
 }
 

@@ -8,8 +8,8 @@ interface EventLedgerProps {
   wdtRemainingSec: number | null;
   spotlightActive?: boolean;
   focusLevel?: 'focus' | 'secondary' | 'dim';
-  livePulseTone?: 'ok' | 'acc' | 'warn' | 'bad' | null;
-  activityTone?: 'acc' | 'warn' | 'bad' | null;
+  showLiveDot?: boolean;
+  showActivity?: 'slide' | 'wait' | null;
   powerCutWaiting?: boolean;
 }
 
@@ -494,26 +494,14 @@ export function EventLedger(props: EventLedgerProps) {
                 >
                   <div class="ledger-body">
                     <span class="ledger-title">
-                      <Show when={isLast() && props.livePulseTone}>
-                        {(() => {
-                          const dotTone =
-                            ev.level === 'error'
-                              ? 'bad'
-                              : ev.level === 'warn'
-                                ? 'warn'
-                                : ev.level === 'accent'
-                                  ? 'acc'
-                                  : ev.level === 'ok'
-                                    ? 'ok'
-                                    : props.livePulseTone;
-                          return <span class={`ledger-live-dot pulse-${dotTone}`} aria-hidden="true" />;
-                        })()}
+                      <Show when={isLast() && props.showLiveDot}>
+                        <span class="ledger-live-dot" aria-hidden="true" />
                       </Show>
                       {ev.title}
                     </span>
                     <span class="ledger-detail">{liveDetailFor(ev, isLast())}</span>
-                    <Show when={isLast() && props.activityTone}>
-                      <div class={`ledger-activity-track activity-${props.activityTone}`} aria-hidden="true">
+                    <Show when={isLast() && props.showActivity}>
+                      <div class={`ledger-activity-track activity-${props.showActivity}`} aria-hidden="true">
                         <div class="ledger-activity-bar" />
                       </div>
                     </Show>

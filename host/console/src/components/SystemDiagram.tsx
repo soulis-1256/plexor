@@ -25,17 +25,20 @@ interface SystemDiagramProps {
 type BarTone = 'ok' | 'acc' | 'warn' | 'bad' | 'idle';
 type PulseTone = 'ok' | 'acc' | 'warn' | 'bad' | null;
 
+type ActiveTone = Exclude<BarTone, 'idle'>;
+
 interface SlotVisual {
   version: string;
   status: string;
   tone: BarTone;
+  activeTone: ActiveTone | null;
   pulse: PulseTone;
+  idlePct: number;
   ifsPct: number;
   rootPct: number;
-  ifsWritePct: number | null;
-  rootWritePct: number | null;
-  ifsBusy: boolean;
-  rootBusy: boolean;
+  ifsActivePct: number;
+  rootActivePct: number;
+  streaming: boolean;
   bootSweep: boolean;
   ifsSub: string;
   rootSub: string;
@@ -77,7 +80,12 @@ export function SystemDiagram(props: SystemDiagramProps) {
   });
 
   const phase = () => deriveConsolePhase(props.state);
-  const meta = () => props.state.target?.meta ?? props.state.disk_meta;
+  const meta = () => {
+    const tm = props.state.target?.meta;
+    const dm = props.state.disk_meta;
+    if (tm && dm) return dm.seq > tm.seq ? dm : tm;
+    return tm ?? dm;
+  };
   const bp = () => props.state.boot_pipeline;
   const transfer = () => props.state.transfer;
   const stain = () => props.state.disk_stain;
@@ -89,7 +97,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
     const elapsed = Math.max(0, (syncedNow - p.wdt_armed_at_ms) / 1000);
     const rem = Math.max(0, p.wdt_window_sec - elapsed);
     const pct = Math.max(0, Math.min(100, (rem / p.wdt_window_sec) * 100));
-    return { rem, windowSec: p.wdt_window_sec, pct, critical: rem <= 2.5 };
+    return { rem, windowSec: p.wdt_window_sec, pct };
   };
 
   // Quantize to 0.1s so the ledger only updates its text at ~10Hz instead of 60Hz
@@ -118,13 +126,19 @@ export function SystemDiagram(props: SystemDiagramProps) {
     const ph = phase();
     const st = stain();
 
-    if (ph.kind === 'writing' && ph.writingSlot) {
+    if (
+      (ph.kind === 'writing' && ph.writingSlot) ||
+      (ph.kind === 'online' &&
+        transfer().phase === 'staged' &&
+        (transfer().target_slot === 'A' || transfer().target_slot === 'B'))
+    ) {
+      const writeSlot = ph.writingSlot ?? (transfer().target_slot as SlotName);
       return {
         rail: 'dim' as FocusLevel,
         uefi: 'dim' as FocusLevel,
         wdt: 'dim' as FocusLevel,
-        slotA: (ph.writingSlot === 'A' ? 'focus' : 'secondary') as FocusLevel,
-        slotB: (ph.writingSlot === 'B' ? 'focus' : 'secondary') as FocusLevel,
+        slotA: (writeSlot === 'A' ? 'focus' : 'secondary') as FocusLevel,
+        slotB: (writeSlot === 'B' ? 'focus' : 'secondary') as FocusLevel,
         data: 'dim' as FocusLevel,
         ledger: 'focus' as FocusLevel,
         ledgerSpotlight: true,
@@ -204,20 +218,12 @@ export function SystemDiagram(props: SystemDiagramProps) {
     return k === 'booting' || k === 'trial_boot' || k === 'rollback';
   };
 
-  const ledgerLivePulse = (): PulseTone => {
-    const k = phase().kind;
-    if (k === 'writing' || k === 'booting') return 'acc';
-    if (k === 'trial_boot' || k === 'rollback') return 'warn';
-    if (k === 'boot_fault' || k === 'power_cut') return 'bad';
-    if (k === 'online') return 'ok';
-    return null;
-  };
+  const showLedgerLiveDot = (): boolean => phase().kind !== 'off';
 
-  const ledgerActivityTone = (): 'acc' | 'warn' | 'bad' | null => {
+  const ledgerActivityMode = (): 'slide' | 'wait' | null => {
     const k = phase().kind;
-    if (k === 'booting') return 'acc';
-    if (k === 'trial_boot' || k === 'rollback') return 'warn';
-    if (k === 'power_cut') return 'bad';
+    if (k === 'booting' || k === 'trial_boot' || k === 'rollback') return 'slide';
+    if (k === 'power_cut') return 'wait';
     return null;
   };
 
@@ -299,8 +305,8 @@ export function SystemDiagram(props: SystemDiagramProps) {
       !isTrial &&
       !isFault &&
       !isWriting &&
-      meta()?.state === 'TRIAL' &&
-      meta()?.pending_slot === slot;
+      ((meta()?.state === 'TRIAL' && meta()?.pending_slot === slot) ||
+        (transfer().phase === 'staged' && transfer().target_slot === slot));
     const isUncommittedRemnant =
       !isActive && !isTrial && !isFault && !isWriting && !isStagedPending && slotEpoch > minEpoch;
 
@@ -332,13 +338,14 @@ export function SystemDiagram(props: SystemDiagramProps) {
         version: verLabel,
         status: 'receiving update',
         tone: 'idle',
+        activeTone: 'acc',
         pulse: 'acc',
-        ifsPct: hadPrior ? 100 : 0,
-        rootPct: hadPrior ? 100 : 0,
-        ifsWritePct,
-        rootWritePct: rootTot > 0 ? rootWritePct : null,
-        ifsBusy: ifsWritePct < 100,
-        rootBusy: rootTot > 0 && ifsWritePct >= 100 && rootWritePct < 100,
+        idlePct: hadPrior ? 100 : 0,
+        ifsPct: 0,
+        rootPct: 0,
+        ifsActivePct: ifsWritePct,
+        rootActivePct: rootTot > 0 ? rootWritePct : 0,
+        streaming: true,
         bootSweep: false,
         ifsSub: ifsWritePct >= 100 ? formatBytes(ifsTot) : `${formatBytes(ifsDone)} / ${formatBytes(ifsTot)}`,
         rootSub:
@@ -362,13 +369,14 @@ export function SystemDiagram(props: SystemDiagramProps) {
         version: knownVersion === 'empty' ? 'trial' : knownVersion,
         status: failedCheck ? 'self-test failed' : 'boot stalled',
         tone: 'bad',
+        activeTone: 'bad',
         pulse: 'bad',
+        idlePct: 0,
         ifsPct: 100,
         rootPct: 100,
-        ifsWritePct: null,
-        rootWritePct: null,
-        ifsBusy: false,
-        rootBusy: false,
+        ifsActivePct: 100,
+        rootActivePct: 100,
+        streaming: false,
         bootSweep: false,
         ifsSub: failedCheck ? ifsNominal : 'Frozen in boot',
         rootSub: failedCheck ? 'Self-test failed' : '32 MiB',
@@ -393,13 +401,14 @@ export function SystemDiagram(props: SystemDiagramProps) {
         version: verLabel,
         status: bp().stage === 'verify' ? 'checking health' : 'booting',
         tone: 'warn',
+        activeTone: 'warn',
         pulse: 'warn',
+        idlePct: 0,
         ifsPct: 100,
         rootPct: 100,
-        ifsWritePct: null,
-        rootWritePct: null,
-        ifsBusy: false,
-        rootBusy: false,
+        ifsActivePct: 100,
+        rootActivePct: 100,
+        streaming: false,
         bootSweep: true,
         ifsSub: ifsNominal,
         rootSub: '32 MiB',
@@ -433,13 +442,14 @@ export function SystemDiagram(props: SystemDiagramProps) {
         version: cutVer,
         status: 'incomplete',
         tone: isLiveCut ? 'bad' : 'idle',
+        activeTone: null,
         pulse: isLiveCut ? 'bad' : null,
+        idlePct: 0,
         ifsPct,
         rootPct,
-        ifsWritePct: null,
-        rootWritePct: null,
-        ifsBusy: false,
-        rootBusy: false,
+        ifsActivePct: 0,
+        rootActivePct: 0,
+        streaming: false,
         bootSweep: false,
         ifsSub: cutInIfs ? `Cut at ${formatBytes(ifsDone)}` : `${formatBytes(ifsTot)}`,
         rootSub: rootDone > 0 ? `Cut at ${formatBytes(rootDone)}` : 'Unwritten · 32 MiB',
@@ -476,13 +486,14 @@ export function SystemDiagram(props: SystemDiagramProps) {
         version: knownVersion,
         status: statusText,
         tone: 'ok',
+        activeTone: 'ok',
         pulse: activePulse,
+        idlePct: 0,
         ifsPct: 100,
         rootPct: 100,
-        ifsWritePct: null,
-        rootWritePct: null,
-        ifsBusy: false,
-        rootBusy: false,
+        ifsActivePct: 100,
+        rootActivePct: 100,
+        streaming: false,
         bootSweep: ph.kind === 'booting' || isRollbackHere,
         ifsSub: ifsNominal,
         rootSub: '32 MiB',
@@ -496,18 +507,18 @@ export function SystemDiagram(props: SystemDiagramProps) {
 
     // 5b. Both payloads were verified before this slot was staged.
     if (isStagedPending) {
-      const hadPrior = slotEpoch > 0;
       return {
         version: knownVersion === 'empty' ? 'staged' : knownVersion,
         status: 'ready to reboot',
-        tone: 'idle',
+        tone: 'acc',
+        activeTone: 'acc',
         pulse: 'acc',
-        ifsPct: hadPrior ? 100 : 0,
-        rootPct: hadPrior ? 100 : 0,
-        ifsWritePct: 100,
-        rootWritePct: 100,
-        ifsBusy: false,
-        rootBusy: false,
+        idlePct: 0,
+        ifsPct: 100,
+        rootPct: 100,
+        ifsActivePct: 100,
+        rootActivePct: 100,
+        streaming: false,
         bootSweep: false,
         ifsSub: ifsNominal,
         rootSub: '32 MiB',
@@ -525,13 +536,14 @@ export function SystemDiagram(props: SystemDiagramProps) {
       version: knownVersion,
       status: isUncommittedRemnant ? 'update failed' : 'spare',
       tone: 'idle',
+      activeTone: null,
       pulse: null,
+      idlePct: filled ? 100 : 0,
       ifsPct: filled ? 100 : 0,
       rootPct: filled ? 100 : 0,
-      ifsWritePct: null,
-      rootWritePct: null,
-      ifsBusy: false,
-      rootBusy: false,
+      ifsActivePct: 0,
+      rootActivePct: 0,
+      streaming: false,
       bootSweep: false,
       ifsSub: ifsNominal,
       rootSub: '32 MiB',
@@ -581,8 +593,7 @@ export function SystemDiagram(props: SystemDiagramProps) {
     }
     if (
       !isActive &&
-      meta()?.state === 'TRIAL' &&
-      meta()?.pending_slot === slot &&
+      ((meta()?.state === 'TRIAL' && meta()?.pending_slot === slot) || tr.phase === 'staged') &&
       tr.bytes_written > 0 &&
       tr.target_slot === slot
     ) {
@@ -632,12 +643,11 @@ export function SystemDiagram(props: SystemDiagramProps) {
     }
     const cd = wdtCountdown();
     if (cd) {
-      const tone = cd.critical ? ('bad' as const) : ('warn' as const);
       return {
         val: `${cd.rem.toFixed(1)}s`,
         caption: 'watchdog countdown',
-        tone,
-        rule: tone,
+        tone: 'warn' as const,
+        rule: 'warn' as const,
         pct: cd.pct,
         armed: true,
       };
@@ -695,16 +705,15 @@ export function SystemDiagram(props: SystemDiagramProps) {
                 />
               }
             >
-              <div
-                class={`bar-fill fill-${vis().tone}`}
-                style={{ width: `${vis().ifsPct}%` }}
-              />
-            </Show>
-            <Show when={vis().ifsWritePct !== null}>
-              <div
-                class={`bar-fill bar-fill-write fill-acc ${vis().ifsBusy ? 'busy' : ''}`}
-                style={{ width: `${vis().ifsWritePct}%` }}
-              />
+              <Show when={vis().idlePct > 0}>
+                <div class="bar-fill fill-idle" style={{ width: `${vis().idlePct}%` }} />
+              </Show>
+              <Show when={vis().activeTone !== null}>
+                <div
+                  class={`bar-fill bar-fill-active fill-${vis().activeTone} ${vis().streaming ? 'is-streaming' : ''}`}
+                  style={{ width: `${vis().ifsActivePct}%` }}
+                />
+              </Show>
             </Show>
             <Show when={vis().cutInIfsPct !== null}>
               <div class={`cut ${vis().liveCut ? 'is-live-cut' : ''}`} style={{ left: `${vis().cutInIfsPct}%` }} />
@@ -725,16 +734,15 @@ export function SystemDiagram(props: SystemDiagramProps) {
                 />
               }
             >
-              <div
-                class={`bar-fill fill-${vis().tone}`}
-                style={{ width: `${vis().rootPct}%` }}
-              />
-            </Show>
-            <Show when={vis().rootWritePct !== null}>
-              <div
-                class={`bar-fill bar-fill-write fill-acc ${vis().rootBusy ? 'busy' : ''}`}
-                style={{ width: `${vis().rootWritePct}%` }}
-              />
+              <Show when={vis().idlePct > 0}>
+                <div class="bar-fill fill-idle" style={{ width: `${vis().idlePct}%` }} />
+              </Show>
+              <Show when={vis().activeTone !== null}>
+                <div
+                  class={`bar-fill bar-fill-active fill-${vis().activeTone} ${vis().streaming ? 'is-streaming' : ''}`}
+                  style={{ width: `${vis().rootActivePct}%` }}
+                />
+              </Show>
             </Show>
             <Show when={vis().cutInRootPct !== null}>
               <div class={`cut ${vis().liveCut ? 'is-live-cut' : ''}`} style={{ left: `${vis().cutInRootPct}%` }} />
@@ -841,8 +849,8 @@ export function SystemDiagram(props: SystemDiagramProps) {
         wdtRemainingSec={wdtLedgerSec()}
         spotlightActive={focusMap().ledgerSpotlight}
         focusLevel={focusMap().ledger}
-        livePulseTone={ledgerLivePulse()}
-        activityTone={ledgerActivityTone()}
+        showLiveDot={showLedgerLiveDot()}
+        showActivity={ledgerActivityMode()}
         powerCutWaiting={phase().kind === 'power_cut'}
       />
     </section>

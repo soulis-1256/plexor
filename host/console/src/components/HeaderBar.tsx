@@ -23,25 +23,22 @@ export function HeaderBar(props: HeaderBarProps) {
   const isOnline = () => phase().kind === 'online';
   const isOffOrCut = () => phase().kind === 'off' || phase().kind === 'power_cut';
 
-  const statusInfo = () => {
-    if (!props.sseConnected) return { label: 'Connecting...', tone: 'muted' };
+  const linkState = () => {
+    if (!props.sseConnected) {
+      return {
+        tone: 'muted',
+        status: 'Offline (reconnecting)',
+      };
+    }
     switch (phase().kind) {
       case 'power_cut':
-        return { label: 'Power Cut', tone: 'danger' };
       case 'off':
-        return { label: 'Powered Off', tone: 'muted' };
-      case 'writing':
-        return { label: `Writing Slot ${phase().writingSlot ?? ''}`, tone: 'accent' };
-      case 'rollback':
-        return { label: 'Auto-Rollback', tone: 'danger' };
-      case 'boot_fault':
-        return { label: 'Boot Fault', tone: 'danger' };
-      case 'trial_boot':
-        return { label: `Trial Boot · ${phase().bootingSlot ?? ''}`, tone: 'warn' };
-      case 'booting':
-        return { label: 'Booting QNX...', tone: 'warn' };
+        return { tone: 'muted', status: 'Offline' };
       case 'online':
-        return { label: 'QNX Online', tone: 'ok' };
+      case 'writing':
+        return { tone: 'ok', status: 'Online' };
+      default:
+        return { tone: 'warn', status: 'Booting' };
     }
   };
 
@@ -55,9 +52,12 @@ export function HeaderBar(props: HeaderBarProps) {
         <Tooltip
           placement="bottom"
           align="center"
-          text="Running locally on QEMU Q35 with OVMF UEFI and an emulated Intel i6300esb PCI watchdog."
+          text={`VM: ${linkState().status}\n\nRunning locally on QEMU Q35 with OVMF UEFI and an emulated Intel i6300esb PCI watchdog.`}
         >
-          <span class="mast-target mono">QEMU Q35 · OVMF · i6300esb</span>
+          <span class="mast-target mono">
+            <span class={`sig-dot dot-${linkState().tone}`} aria-hidden="true" />
+            QEMU Q35 · OVMF · i6300esb
+          </span>
         </Tooltip>
 
         <span class="mast-sep" aria-hidden="true" />
@@ -77,13 +77,6 @@ export function HeaderBar(props: HeaderBarProps) {
       </div>
 
       <div class="mast-right">
-        <Tooltip placement="bottom" align="center" text="Current QNX VM state">
-          <div class="mast-status">
-            <span class={`sig-dot dot-${statusInfo().tone}`} />
-            <span>{statusInfo().label}</span>
-          </div>
-        </Tooltip>
-
         <Tooltip
           placement="bottom"
           align="center"
