@@ -50,11 +50,9 @@ The update service and verifier share the boot-record format with the UEFI switc
 ```text
 .
 ├── Dockerfile                  # Pinned Ubuntu 24.04 build + QEMU/OVMF container
-├── GEMINI.md                   # Engineering rules for contributors and agents
 ├── Makefile                    # Docker-only build and live QEMU verification targets
 ├── README.md                   # Project overview and quickstart
 ├── SPEC.md                     # Technical specification and invariants
-├── ROADMAP.md                  # Implementation checklist and next steps
 ├── include/
 │   ├── plexor_meta.h           # Shared 128-byte boot-record ABI, GUIDs, CRC32, i6300esb defs
 │   ├── plexor_gpt.h            # CRC32-validated GPT Unique Partition GUID lookup API

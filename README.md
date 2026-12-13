@@ -100,4 +100,4 @@ make smoke
 
 The console and guest HTTP endpoints are meant for a local development machine and bind only to host loopback (`127.0.0.1`). Ed25519 signatures authorize bundle contents, while HTTP itself does not authenticate callers — production deployments must isolate control endpoints or wrap them in authenticated transport. QEMU power-cut tests prove software safety across abrupt process termination, not the write-cache behavior of a particular physical flash controller.
 
-[Technical specification & threat model](SPEC.md) · [Roadmap](ROADMAP.md) · [Apache 2.0 License](LICENSE)
+[Technical specification & threat model](SPEC.md) · [Apache 2.0 License](LICENSE)
