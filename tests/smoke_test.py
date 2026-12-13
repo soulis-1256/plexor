@@ -274,24 +274,24 @@ def test_1_healthy_slot_a() -> None:
     log = run_qemu_until(
         disk,
         markers=[
-            "[PLEXOR-UEFI] QNX 8.0 A/B Boot Switcher",
-            "i6300esb PCI watchdog detected",
-            "STATE=CONFIRMED -> booting Slot A",
-            "Chainloading raw GPT partition IFS_A",
-            "Loaded raw IFS PE32+",
-            "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v1.0.0)",
-            "GPT-resolved ROOT_A -> /dev/hd0.qnx6.4",
+            "plexor-uefi: QNX 8.0 A/B boot switcher",
+            "plexor-uefi: watchdog i6300esb",
+            "plexor-uefi: state=CONFIRMED, booting slot A",
+            "plexor-uefi: loading IFS_A",
+            "plexor-uefi: loaded IFS PE32+",
+            "qnx: booting Neutrino 8.0 (v1.0.0)",
+            "ROOT_A=/dev/hd0.qnx6.4",
             "VERSION=1.0.0",
             "inet 10.0.2.15",
-            "[plexord] Listening on 0.0.0.0:8080",
-            "[plexor-verify] CHECK system_mount: PASS",
-            "[plexor-verify] CHECK data_rw: PASS",
-            "[plexor-verify] CHECK net_iface: PASS",
-            "[plexor-verify] CHECK ota_resmgr: PASS",
-            "[plexor-verify] CHECK ota_http: PASS",
-            "[plexor-verify] CHECK hook:10-core-devs: PASS",
-            "[plexor-verify] ALL CHECKS PASSED -> Slot A CONFIRMED",
-            "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+            "plexord: listening on 0.0.0.0:8080",
+            "plexor-verify: system_mount pass",
+            "plexor-verify: data_rw pass",
+            "plexor-verify: net_iface pass",
+            "plexor-verify: ota_resmgr pass",
+            "plexor-verify: ota_http pass",
+            "plexor-verify: hook:10-core-devs pass",
+            "plexor-verify: slot A confirmed",
+            "qnx[A]: boot complete",
         ],
         timeout_sec=35.0,
         hostfwd_port=port,
@@ -313,16 +313,16 @@ def test_2_hanging_slot_b_wdt_rollback() -> None:
     log = run_qemu_until(
         disk,
         markers=[
-            "STATE=TRIAL -> booting Slot B",
-            "Armed i6300esb hardware watchdog (6s) BEFORE QNX chainload",
-            "Chainloading raw GPT partition IFS_B",
-            "[QNX-SLOT-B-HANG] Booted broken Slot B trial image!",
-            "PREVIOUS BOOT TRIGGERED WDT RESET!",
-            "TRIAL EXHAUSTED -> AUTOMATIC ROLLBACK TO SLOT A (rollback_count=1)",
-            "Chainloading raw GPT partition IFS_A",
-            "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v1.0.0)",
+            "plexor-uefi: state=TRIAL, booting slot B",
+            "plexor-uefi: armed i6300esb watchdog (6s)",
+            "plexor-uefi: loading IFS_B",
+            "qnx: startup stalled before services - waiting for watchdog reset",
+            "previous boot reset by watchdog",
+            "plexor-uefi: trial exhausted, rolling back to slot A (rollbacks=1)",
+            "plexor-uefi: loading IFS_A",
+            "qnx: booting Neutrino 8.0 (v1.0.0)",
             "inet 10.0.2.15",
-            "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+            "qnx[A]: boot complete",
         ],
         timeout_sec=45.0,
     )
@@ -357,21 +357,21 @@ def test_3_healthy_slot_b_trial_commit() -> None:
     log = run_qemu_until(
         disk,
         markers=[
-            "STATE=TRIAL -> booting Slot B",
-            "Armed i6300esb hardware watchdog (6s) BEFORE QNX chainload",
-            "Chainloading raw GPT partition IFS_B",
-            "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v2.0.0)",
-            "GPT-resolved ROOT_B -> /dev/hd0.qnx6.5",
+            "plexor-uefi: state=TRIAL, booting slot B",
+            "plexor-uefi: armed i6300esb watchdog (6s)",
+            "plexor-uefi: loading IFS_B",
+            "qnx: booting Neutrino 8.0 (v2.0.0)",
+            "ROOT_B=/dev/hd0.qnx6.5",
             "VERSION=2.0.0",
             "inet 10.0.2.15",
-            "[plexord] Listening on 0.0.0.0:8080",
-            "[plexor-verify] CHECK hook:10-core-devs: PASS",
-            "[plexor-verify] ALL CHECKS PASSED -> COMMITTED Slot B",
-            "[QNX-SLOT-B] HEALTHY BOOT COMPLETE",
+            "plexord: listening on 0.0.0.0:8080",
+            "plexor-verify: hook:10-core-devs pass",
+            "plexor-verify: slot B committed",
+            "qnx[B]: boot complete",
         ],
         timeout_sec=35.0,
         hold_after_sec=8.0,
-        forbid_after="[PLEXOR-UEFI]",
+        forbid_after="plexor-uefi:",
         hostfwd_port=port,
         on_ready=check_slot_b_status,
     )
@@ -399,13 +399,13 @@ def test_4_corrupt_raw_ifs_b_rollback() -> None:
     log = run_qemu_until(
         disk,
         markers=[
-            "STATE=TRIAL -> booting Slot B",
-            "Armed i6300esb hardware watchdog (6s) BEFORE QNX chainload",
-            "Raw IFS partition does not contain a valid PE32+ x86_64 image!",
-            "Halting for hardware watchdog reset -> automatic rollback",
-            "PREVIOUS BOOT TRIGGERED WDT RESET!",
-            "TRIAL EXHAUSTED -> AUTOMATIC ROLLBACK TO SLOT A (rollback_count=1)",
-            "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+            "plexor-uefi: state=TRIAL, booting slot B",
+            "plexor-uefi: armed i6300esb watchdog (6s)",
+            "plexor-uefi: error: IFS partition has no valid PE32+ x86_64 image",
+            "plexor-uefi: halting for hardware watchdog reset",
+            "previous boot reset by watchdog",
+            "plexor-uefi: trial exhausted, rolling back to slot A (rollbacks=1)",
+            "qnx[A]: boot complete",
         ],
         timeout_sec=45.0,
     )
@@ -477,15 +477,15 @@ def test_5_host_guest_networking_and_dev_ota() -> None:
         disk,
         markers=[
             "inet 10.0.2.15",
-            "[plexord] Listening on 0.0.0.0:8080",
-            "[plexor-verify] CHECK system_mount: PASS",
-            "[plexor-verify] CHECK data_rw: PASS",
-            "[plexor-verify] CHECK net_iface: PASS",
-            "[plexor-verify] CHECK ota_resmgr: PASS",
-            "[plexor-verify] CHECK ota_http: PASS",
-            "[plexor-verify] CHECK hook:10-core-devs: PASS",
-            "[plexor-verify] ALL CHECKS PASSED -> Slot A CONFIRMED",
-            "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+            "plexord: listening on 0.0.0.0:8080",
+            "plexor-verify: system_mount pass",
+            "plexor-verify: data_rw pass",
+            "plexor-verify: net_iface pass",
+            "plexor-verify: ota_resmgr pass",
+            "plexor-verify: ota_http pass",
+            "plexor-verify: hook:10-core-devs pass",
+            "plexor-verify: slot A confirmed",
+            "qnx[A]: boot complete",
         ],
         timeout_sec=35.0,
         hostfwd_port=port,
@@ -519,7 +519,7 @@ def test_6_tampered_bundle_rejection() -> None:
     try:
         log = wait_markers(
             proc,
-            ["inet 10.0.2.15", "[plexord] Listening on 0.0.0.0:8080", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            ["inet 10.0.2.15", "plexord: listening on 0.0.0.0:8080", "qnx[A]: boot complete"],
             timeout_sec=35.0,
         )
 
@@ -568,7 +568,7 @@ def test_7_live_ota_a_to_b_and_downgrade_rejection() -> None:
         t0 = time.monotonic()
         log = wait_markers(
             proc,
-            ["[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v1.0.0)", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            ["qnx: booting Neutrino 8.0 (v1.0.0)", "qnx[A]: boot complete"],
             timeout_sec=35.0,
         )
 
@@ -586,14 +586,14 @@ def test_7_live_ota_a_to_b_and_downgrade_rejection() -> None:
         log = wait_markers(
             proc,
             [
-                "STATE=TRIAL -> booting Slot B",
-                "Armed i6300esb hardware watchdog (8s) BEFORE QNX chainload",
-                "Chainloading raw GPT partition IFS_B",
-                "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v2.0.0)",
-                "GPT-resolved ROOT_B -> /dev/hd0.qnx6.5",
+                "plexor-uefi: state=TRIAL, booting slot B",
+                "plexor-uefi: armed i6300esb watchdog (8s)",
+                "plexor-uefi: loading IFS_B",
+                "qnx: booting Neutrino 8.0 (v2.0.0)",
+                "ROOT_B=/dev/hd0.qnx6.5",
                 "VERSION=2.0.0",
-                "COMMITTED Slot B",
-                "[QNX-SLOT-B] HEALTHY BOOT COMPLETE",
+                "plexor-verify: slot B committed",
+                "qnx[B]: boot complete",
             ],
             timeout_sec=45.0,
             prior_text=log,
@@ -633,7 +633,7 @@ def test_8_live_ota_boot_stall_wdt_rollback() -> None:
         t0 = time.monotonic()
         log = wait_markers(
             proc,
-            ["[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            ["qnx[A]: boot complete"],
             timeout_sec=35.0,
         )
 
@@ -643,12 +643,12 @@ def test_8_live_ota_boot_stall_wdt_rollback() -> None:
         log = wait_markers(
             proc,
             [
-                "STATE=TRIAL -> booting Slot B",
-                "Armed i6300esb hardware watchdog (8s) BEFORE QNX chainload",
-                "[QNX-SLOT-B-HANG] Booted broken Slot B trial image!",
-                "PREVIOUS BOOT TRIGGERED WDT RESET!",
-                "TRIAL EXHAUSTED -> AUTOMATIC ROLLBACK TO SLOT A (rollback_count=1)",
-                "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+                "plexor-uefi: state=TRIAL, booting slot B",
+                "plexor-uefi: armed i6300esb watchdog (8s)",
+                "qnx: startup stalled before services - waiting for watchdog reset",
+                "previous boot reset by watchdog",
+                "plexor-uefi: trial exhausted, rolling back to slot A (rollbacks=1)",
+                "qnx[A]: boot complete",
             ],
             timeout_sec=50.0,
             prior_text=log,
@@ -692,7 +692,7 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
     try:
         log1 = wait_markers(
             proc1,
-            ["[plexord] Listening on 0.0.0.0:8080", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            ["plexord: listening on 0.0.0.0:8080", "qnx[A]: boot complete"],
             timeout_sec=35.0,
         )
 
@@ -764,9 +764,9 @@ def test_9_mid_flash_sigkill_power_cut_recovery() -> None:
     log2 = run_qemu_until(
         disk,
         markers=[
-            "STATE=CONFIRMED -> booting Slot A",
-            "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v1.0.0)",
-            "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+            "plexor-uefi: state=CONFIRMED, booting slot A",
+            "qnx: booting Neutrino 8.0 (v1.0.0)",
+            "qnx[A]: boot complete",
         ],
         timeout_sec=35.0,
         hostfwd_port=port2,
@@ -791,7 +791,7 @@ def test_10_live_ota_healthcheck_fail_wdt_rollback() -> None:
         t0 = time.monotonic()
         log = wait_markers(
             proc,
-            ["[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            ["qnx[A]: boot complete"],
             timeout_sec=35.0,
         )
 
@@ -804,23 +804,23 @@ def test_10_live_ota_healthcheck_fail_wdt_rollback() -> None:
         log = wait_markers(
             proc,
             [
-                "STATE=TRIAL -> booting Slot B",
-                "Armed i6300esb hardware watchdog (8s) BEFORE QNX chainload",
+                "plexor-uefi: state=TRIAL, booting slot B",
+                "plexor-uefi: armed i6300esb watchdog (8s)",
                 "VERSION=2.0.0-badcheck",
-                "[plexor-verify] CHECK ota_http: PASS",
-                "[plexor-verify] CHECK hook:10-core-devs: PASS",
-                "[plexor-verify] CHECK hook:50-app-selftest: FAIL (exit=1)",
-                "[plexor-verify] VERIFICATION FAILED -> Slot B NOT committed",
-                "PREVIOUS BOOT TRIGGERED WDT RESET!",
-                "TRIAL EXHAUSTED -> AUTOMATIC ROLLBACK TO SLOT A (rollback_count=1)",
-                "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+                "plexor-verify: ota_http pass",
+                "plexor-verify: hook:10-core-devs pass",
+                "plexor-verify: hook:50-app-selftest fail (exit=1)",
+                "plexor-verify: verification failed, slot B not committed",
+                "previous boot reset by watchdog",
+                "plexor-uefi: trial exhausted, rolling back to slot A (rollbacks=1)",
+                "qnx[A]: boot complete",
             ],
             timeout_sec=55.0,
             prior_text=log,
         )
 
-        # Ensure broken candidate NEVER printed HEALTHY BOOT COMPLETE
-        assert "[QNX-SLOT-B] HEALTHY BOOT COMPLETE" not in log, "Failing Slot B must never reach HEALTHY BOOT COMPLETE!"
+        # Ensure broken candidate never reaches boot complete
+        assert "qnx[B]: boot complete" not in log, "Failing Slot B must never reach boot complete!"
 
         c_after, st_after = http_request(port, "/status")
         assert c_after == 200 and st_after["running_slot"] == "A" and st_after["version"] == "1.0.0", st_after
@@ -850,7 +850,7 @@ def test_11_live_ota_a_to_b_to_a_roundtrip() -> None:
         t0 = time.monotonic()
         log = wait_markers(
             proc,
-            ["[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v1.0.0)", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"],
+            ["qnx: booting Neutrino 8.0 (v1.0.0)", "qnx[A]: boot complete"],
             timeout_sec=35.0,
         )
 
@@ -860,11 +860,11 @@ def test_11_live_ota_a_to_b_to_a_roundtrip() -> None:
         log = wait_markers(
             proc,
             [
-                "STATE=TRIAL -> booting Slot B",
-                "Chainloading raw GPT partition IFS_B",
-                "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v2.0.0)",
-                "COMMITTED Slot B",
-                "[QNX-SLOT-B] HEALTHY BOOT COMPLETE",
+                "plexor-uefi: state=TRIAL, booting slot B",
+                "plexor-uefi: loading IFS_B",
+                "qnx: booting Neutrino 8.0 (v2.0.0)",
+                "plexor-verify: slot B committed",
+                "qnx[B]: boot complete",
             ],
             timeout_sec=45.0,
             prior_text=log,
@@ -879,14 +879,14 @@ def test_11_live_ota_a_to_b_to_a_roundtrip() -> None:
         log = wait_markers(
             proc,
             [
-                "STATE=TRIAL -> booting Slot A",
-                "Armed i6300esb hardware watchdog (8s) BEFORE QNX chainload",
-                "Chainloading raw GPT partition IFS_A",
-                "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v3.0.0)",
-                "GPT-resolved ROOT_A -> /dev/hd0.qnx6.4",
+                "plexor-uefi: state=TRIAL, booting slot A",
+                "plexor-uefi: armed i6300esb watchdog (8s)",
+                "plexor-uefi: loading IFS_A",
+                "qnx: booting Neutrino 8.0 (v3.0.0)",
+                "ROOT_A=/dev/hd0.qnx6.4",
                 "VERSION=3.0.0",
-                "COMMITTED Slot A",
-                "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+                "plexor-verify: slot A committed",
+                "qnx[A]: boot complete",
             ],
             timeout_sec=45.0,
             prior_text=log,
@@ -921,7 +921,7 @@ def test_12_pending_trial_is_immutable() -> None:
     port = alloc_free_port()
     proc, vars_copy = spawn_qemu(disk, hostfwd_port=port)
     try:
-        wait_markers(proc, ["[QNX-SLOT-A] HEALTHY BOOT COMPLETE"], timeout_sec=35.0)
+        wait_markers(proc, ["qnx[A]: boot complete"], timeout_sec=35.0)
         with open(os.path.join(BUILD, "update-v2.0.0.pxb"), "rb") as f:
             code, staged = http_request(port, "/update", method="POST", data=f.read())
         assert code == 200 and staged["staged_slot"] == "B", staged
@@ -954,12 +954,12 @@ def test_13_torn_metadata() -> None:
             f.seek(pos)
             f.write(bytes([original ^ 1]))
         if copy == 1:
-            log = run_qemu_until(disk, ["copy1=BAD", "[QNX-SLOT-A] HEALTHY BOOT COMPLETE"], 35)
-            assert "Chainloading raw GPT partition IFS_B" not in log
+            log = run_qemu_until(disk, ["copy1=bad", "qnx[A]: boot complete"], 35)
+            assert "plexor-uefi: loading IFS_B" not in log
         else:
-            log = run_qemu_until(disk, ["RECOVERY REQUIRED: no valid boot metadata"], 35,
-                                 hold_after_sec=1, forbid_after="Chainloading raw GPT partition")
-            assert "Chainloading raw GPT partition" not in log
+            log = run_qemu_until(disk, ["plexor-uefi: recovery required: no valid boot metadata"], 35,
+                                 hold_after_sec=1, forbid_after="plexor-uefi: loading ")
+            assert "plexor-uefi: loading " not in log
     print("  PASS: Recovered A from a single valid copy, refused to guess with neither valid")
 
 
@@ -970,9 +970,9 @@ def test_14_missing_watchdog() -> None:
     subprocess.run([META_TOOL, "trial", disk, "B", "1", "8"], check=True)
     proc, vars_copy = spawn_qemu(disk, watchdog=False)
     try:
-        log = wait_markers(proc, ["aborting TRIAL", "Chainloading raw GPT partition IFS_A",
-                                  "[QNX-SLOT-A] Mounted ROOT_A"], 35)
-        assert "Chainloading raw GPT partition IFS_B" not in log
+        log = wait_markers(proc, ["aborting trial", "plexor-uefi: loading IFS_A",
+                                  "qnx[A]: mounted ROOT_A"], 35)
+        assert "plexor-uefi: loading IFS_B" not in log
         print("  PASS: UEFI refused unprotected B and QNX mounted ROOT_A")
     finally:
         stop_qemu(proc, vars_copy)
@@ -990,13 +990,13 @@ def test_15_release_mismatch() -> None:
         shutil.copyfileobj(root, f)
     subprocess.run([META_TOOL, "trial", disk, "B", "1", "6"], check=True)
     log = run_qemu_until(disk, [
-        "Chainloading raw GPT partition IFS_B",
+        "plexor-uefi: loading IFS_B",
         "IFS/ROOT release mismatch (booted 2.0.0, expected 3.0.0)",
-        "PREVIOUS BOOT TRIGGERED WDT RESET!",
-        "AUTOMATIC ROLLBACK TO SLOT A",
-        "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+        "previous boot reset by watchdog",
+        "plexor-uefi: trial exhausted, rolling back to slot A",
+        "qnx[A]: boot complete",
     ], 45)
-    assert "COMMITTED Slot B" not in log and "8080 (slot=B" not in log
+    assert "slot B committed" not in log and "8080 (slot=B" not in log
     print("  PASS: Rejected mixed images and recovered A")
 
 
@@ -1016,13 +1016,13 @@ def test_16_invalid_update_key() -> None:
         f.write(b"!")
     subprocess.run([META_TOOL, "trial", disk, "B", "1", "8"], check=True)
     log = run_qemu_until(disk, [
-        "Chainloading raw GPT partition IFS_B",
-        "CHECK system_mount: FAIL (missing/invalid /system/etc/plexor_pub.pem)",
-        "PREVIOUS BOOT TRIGGERED WDT RESET!",
-        "AUTOMATIC ROLLBACK TO SLOT A",
-        "[QNX-SLOT-A] HEALTHY BOOT COMPLETE",
+        "plexor-uefi: loading IFS_B",
+        "plexor-verify: system_mount fail (missing or invalid /system/etc/plexor_pub.pem)",
+        "previous boot reset by watchdog",
+        "plexor-uefi: trial exhausted, rolling back to slot A",
+        "qnx[A]: boot complete",
     ], 45)
-    assert "COMMITTED Slot B" not in log
+    assert "slot B committed" not in log
     print("  PASS: Rejected malformed update key and recovered A")
 
 

@@ -79,7 +79,7 @@ make smoke
    - Tampered Ed25519 signature (`HTTP 403`, zero disk writes), corrupted payload SHA-256 (`HTTP 422`), monotonic anti-downgrade (`HTTP 409`), and immutable staged-trial protection (`HTTP 409` on second install before reboot).
    - Automatic hardware-watchdog rollback on early startup stall, corrupt raw IFS PE32+ header, failing `checks.d/` application hook, mismatched IFS/ROOT release versions, and malformed Ed25519 public key.
    - Real mid-flash `SIGKILL` power cut verifying byte-identical `IFS_A` and `ROOT_A` plus intact persistent `/data` marker after cold boot.
-   - Single torn ping-pong metadata copy recovery, fail-closed `RECOVERY REQUIRED` halt when both copies are corrupt, and fail-closed trial abort when the watchdog device is absent.
+   - Single torn ping-pong metadata copy recovery, fail-closed `recovery required` halt when both copies are corrupt, and fail-closed trial abort when the watchdog device is absent.
 
 ### Other Make targets
 

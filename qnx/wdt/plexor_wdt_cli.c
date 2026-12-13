@@ -38,7 +38,7 @@ static int cmd_part(const char *disk_dev, const char *role_name)
 {
     plexor_part_role_t role;
     if (plexor_gpt_role_from_name(role_name, &role) != 0) {
-        fprintf(stderr, "[plexor-wdt] Unknown partition role: %s\n", role_name);
+        fprintf(stderr, "plexor-wdt: unknown partition role: %s\n", role_name);
         return 1;
     }
 
@@ -52,7 +52,7 @@ static int cmd_part(const char *disk_dev, const char *role_name)
     int rc = plexor_gpt_find_by_role(fd, role, &part);
     close(fd);
     if (rc != 0) {
-        fprintf(stderr, "[plexor-wdt] GPT partition %s not found: %s\n", role_name, strerror(errno));
+        fprintf(stderr, "plexor-wdt: GPT partition %s not found: %s\n", role_name, strerror(errno));
         return 1;
     }
 
@@ -93,15 +93,15 @@ int main(int argc, char **argv)
         const plexor_wdt_ops_t *ops = NULL;
         plexor_wdt_t *w = NULL;
         if (plexor_wdt_open_default(&ops, &w) != 0) {
-            fprintf(stderr, "[plexor-wdt] Watchdog open failed: %s\n", strerror(errno));
+            fprintf(stderr, "plexor-wdt: watchdog open failed: %s\n", strerror(errno));
             return 1;
         }
         int rc = (strcmp(cmd, "pet") == 0) ? ops->pet(w) : ops->disarm(w);
         if (rc == 0) {
-            printf("[plexor-wdt] %s %s hardware watchdog\n",
-                   strcmp(cmd, "pet") == 0 ? "Petted" : "Disarmed", ops->name);
+            printf("plexor-wdt: %s %s watchdog\n",
+                   strcmp(cmd, "pet") == 0 ? "petted" : "disarmed", ops->name);
         } else {
-            fprintf(stderr, "[plexor-wdt] %s failed: %s\n", cmd, strerror(errno));
+            fprintf(stderr, "plexor-wdt: %s failed: %s\n", cmd, strerror(errno));
         }
         ops->close(w);
         return (rc == 0) ? 0 : 1;
@@ -116,7 +116,7 @@ int main(int argc, char **argv)
 
     uint64_t meta_off = 0;
     if (plexor_meta_io_resolve(fd, &meta_off) != 0) {
-        fprintf(stderr, "[plexor-wdt] Failed to locate PLEXOR_META in GPT: %s\n", strerror(errno));
+        fprintf(stderr, "plexor-wdt: failed to locate PLEXOR_META in GPT: %s\n", strerror(errno));
         close(fd);
         return 1;
     }
@@ -124,7 +124,7 @@ int main(int argc, char **argv)
     if (strcmp(cmd, "booted-slot") == 0) {
         plexor_meta_pair_t pair;
         if (plexor_meta_io_read(fd, meta_off, &pair) != 0 || pair.active_copy < 0) {
-            fprintf(stderr, "[plexor-wdt] No valid PLEXOR_META copy found\n");
+            fprintf(stderr, "plexor-wdt: no valid PLEXOR_META copy found\n");
             close(fd);
             return 1;
         }
@@ -139,7 +139,7 @@ int main(int argc, char **argv)
         if (plexor_wdt_open_default(&ops, &w) == 0) {
             plexor_wdt_info_t info;
             if (ops->get_info(w, &info) == 0) {
-                printf("[plexor-wdt] %s: enabled=%u locked=%u reboot_en=%u prev_wdt_reset=%u "
+                printf("plexor-wdt: %s enabled=%u locked=%u reboot_en=%u prev_wdt_reset=%u "
                        "(cfg=0x%04x lock=0x%02x reload=0x%04x)\n",
                        info.driver_name, info.enabled, info.locked,
                        info.reboot_enabled, info.prev_wdt_reset,
@@ -152,11 +152,11 @@ int main(int argc, char **argv)
 
         plexor_meta_pair_t pair;
         if (plexor_meta_io_read(fd, meta_off, &pair) != 0) {
-            fprintf(stderr, "[plexor-wdt] Failed to read PLEXOR_META: %s\n", strerror(errno));
+            fprintf(stderr, "plexor-wdt: failed to read PLEXOR_META: %s\n", strerror(errno));
             close(fd);
             return 1;
         }
-        printf("[plexor-wdt] PLEXOR_META @ LBA %llu (authoritative copy=%d)\n",
+        printf("plexor-wdt: PLEXOR_META @ LBA %llu (active copy=%d)\n",
                (unsigned long long)(meta_off / PLEXOR_SECTOR_SIZE), pair.active_copy);
         for (int i = 0; i < 2; i++) {
             const plexor_meta_t *m = &pair.copy[i];
@@ -196,7 +196,7 @@ int main(int argc, char **argv)
         int written_copy = -1;
         int changed = 0;
         if (plexor_meta_io_commit(fd, meta_off, (uint8_t)slot, &out, &written_copy, &changed) != 0) {
-            fprintf(stderr, "[plexor-wdt] Commit failed: %s\n", strerror(errno));
+            fprintf(stderr, "plexor-wdt: commit failed: %s\n", strerror(errno));
             if (wdt_open) ops->close(w);
             close(fd);
             return 1;
@@ -204,21 +204,21 @@ int main(int argc, char **argv)
         close(fd);
 
         if (!wdt_open) {
-            fprintf(stderr, "[plexor-wdt] Commit persisted, but watchdog unavailable to disarm\n");
+            fprintf(stderr, "plexor-wdt: commit persisted, but watchdog unavailable to disarm\n");
             return 1;
         }
         if (ops->disarm(w) != 0) {
-            fprintf(stderr, "[plexor-wdt] Commit persisted, but watchdog disarm failed: %s\n", strerror(errno));
+            fprintf(stderr, "plexor-wdt: commit persisted, but watchdog disarm failed: %s\n", strerror(errno));
             ops->close(w);
             return 1;
         }
         ops->close(w);
 
         if (changed) {
-            printf("[plexor-wdt] COMMITTED Slot %c -> wrote ping-pong copy[%d] seq=%llu (WDT disarmed)\n",
+            printf("plexor-wdt: committed slot %c (copy%d, seq=%llu, watchdog disarmed)\n",
                    plexor_slot_char((uint8_t)slot), written_copy, (unsigned long long)out.seq);
         } else {
-            printf("[plexor-wdt] Slot %c already CONFIRMED (seq=%llu, WDT disarmed)\n",
+            printf("plexor-wdt: slot %c already confirmed (seq=%llu, watchdog disarmed)\n",
                    plexor_slot_char((uint8_t)slot), (unsigned long long)out.seq);
         }
         return 0;
@@ -236,7 +236,7 @@ int main(int argc, char **argv)
             char *endp = NULL;
             unsigned long v = strtoul(argv[3], &endp, 10);
             if (!endp || *endp != '\0' || v == 0 || v > 255u) {
-                fprintf(stderr, "[plexor-wdt] Invalid tries count: %s (expected 1..255)\n", argv[3]);
+                fprintf(stderr, "plexor-wdt: invalid tries count: %s (expected 1..255)\n", argv[3]);
                 close(fd);
                 return 1;
             }
@@ -247,7 +247,7 @@ int main(int argc, char **argv)
             char *endp = NULL;
             unsigned long v = strtoul(argv[4], &endp, 10);
             if (!endp || *endp != '\0' || v > PLEXOR_MAX_WDT_SEC) {
-                fprintf(stderr, "[plexor-wdt] Invalid wdt timeout: %s\n", argv[4]);
+                fprintf(stderr, "plexor-wdt: invalid watchdog timeout: %s\n", argv[4]);
                 close(fd);
                 return 1;
             }
@@ -258,11 +258,11 @@ int main(int argc, char **argv)
         int written_copy = -1;
         if (plexor_meta_io_stage_trial(fd, meta_off, (uint8_t)slot, tries, wdt,
                                        0, 0, NULL, &out, &written_copy) != 0) {
-            fprintf(stderr, "[plexor-wdt] Trial staging failed: %s\n", strerror(errno));
+            fprintf(stderr, "plexor-wdt: trial staging failed: %s\n", strerror(errno));
             close(fd);
             return 1;
         }
-        printf("[plexor-wdt] STAGED TRIAL Slot %c (tries=%u, wdt=%us) -> wrote copy[%d] seq=%llu\n",
+        printf("plexor-wdt: staged trial slot %c (tries=%u, wdt=%us, copy%d, seq=%llu)\n",
                plexor_slot_char((uint8_t)slot), out.tries_left, out.wdt_timeout_sec,
                written_copy, (unsigned long long)out.seq);
         close(fd);

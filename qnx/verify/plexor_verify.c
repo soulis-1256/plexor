@@ -147,22 +147,22 @@ static int check_system_mount(void)
     struct stat st_root;
     struct stat st_sys;
     if (stat("/", &st_root) != 0 || stat("/system", &st_sys) != 0) {
-        fprintf(stderr, "[plexor-verify] CHECK system_mount: FAIL (stat failed: %s)\n", strerror(errno));
+        fprintf(stderr, "plexor-verify: system_mount fail (stat: %s)\n", strerror(errno));
         return -1;
     }
     if (!S_ISDIR(st_sys.st_mode) || st_sys.st_dev == st_root.st_dev) {
-        fprintf(stderr, "[plexor-verify] CHECK system_mount: FAIL (/system is not a mounted filesystem)\n");
+        fprintf(stderr, "plexor-verify: system_mount fail (/system is not a mounted filesystem)\n");
         return -1;
     }
 
     char rel[512];
     if (read_entire_file("/system/etc/slot-release", rel, sizeof(rel), NULL) != 0) {
-        fprintf(stderr, "[plexor-verify] CHECK system_mount: FAIL (cannot read /system/etc/slot-release: %s)\n",
+        fprintf(stderr, "plexor-verify: system_mount fail (cannot read /system/etc/slot-release: %s)\n",
                 strerror(errno));
         return -1;
     }
     if (!strstr(rel, "VERSION=") || !strstr(rel, "BUILD=")) {
-        fprintf(stderr, "[plexor-verify] CHECK system_mount: FAIL (malformed /system/etc/slot-release)\n");
+        fprintf(stderr, "plexor-verify: system_mount fail (malformed /system/etc/slot-release)\n");
         return -1;
     }
 
@@ -172,11 +172,11 @@ static int check_system_mount(void)
     int valid_key = key && EVP_PKEY_get_base_id(key) == EVP_PKEY_ED25519;
     EVP_PKEY_free(key);
     if (!valid_key) {
-        fprintf(stderr, "[plexor-verify] CHECK system_mount: FAIL (missing/invalid /system/etc/plexor_pub.pem)\n");
+        fprintf(stderr, "plexor-verify: system_mount fail (missing or invalid /system/etc/plexor_pub.pem)\n");
         return -1;
     }
 
-    printf("[plexor-verify] CHECK system_mount: PASS (/system mounted, release & Ed25519 pubkey intact)\n");
+    printf("plexor-verify: system_mount pass (/system mounted, release and Ed25519 key valid)\n");
     return 0;
 }
 
@@ -186,11 +186,11 @@ static int check_data_rw(void)
     struct stat st_sys;
     struct stat st_data;
     if (stat("/", &st_root) != 0 || stat("/system", &st_sys) != 0 || stat("/data", &st_data) != 0) {
-        fprintf(stderr, "[plexor-verify] CHECK data_rw: FAIL (stat failed: %s)\n", strerror(errno));
+        fprintf(stderr, "plexor-verify: data_rw fail (stat: %s)\n", strerror(errno));
         return -1;
     }
     if (!S_ISDIR(st_data.st_mode) || st_data.st_dev == st_root.st_dev || st_data.st_dev == st_sys.st_dev) {
-        fprintf(stderr, "[plexor-verify] CHECK data_rw: FAIL (/data is not a mounted filesystem)\n");
+        fprintf(stderr, "plexor-verify: data_rw fail (/data is not a mounted filesystem)\n");
         return -1;
     }
 
@@ -203,7 +203,7 @@ static int check_data_rw(void)
 
     int fd = open(probe_path, O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (fd < 0) {
-        fprintf(stderr, "[plexor-verify] CHECK data_rw: FAIL (create %s: %s)\n", probe_path, strerror(errno));
+        fprintf(stderr, "plexor-verify: data_rw fail (create %s: %s)\n", probe_path, strerror(errno));
         return -1;
     }
     ssize_t wr = write(fd, probe_token, token_len);
@@ -212,7 +212,7 @@ static int check_data_rw(void)
     close(fd);
     if (wr != (ssize_t)token_len || fs_rc != 0) {
         (void)unlink(probe_path);
-        fprintf(stderr, "[plexor-verify] CHECK data_rw: FAIL (write/fsync failed: %s)\n", strerror(saved));
+        fprintf(stderr, "plexor-verify: data_rw fail (write/fsync: %s)\n", strerror(saved));
         return -1;
     }
 
@@ -221,11 +221,11 @@ static int check_data_rw(void)
     int rd_rc = read_entire_file(probe_path, verify_buf, sizeof(verify_buf), &rd_len);
     int ul_rc = unlink(probe_path);
     if (rd_rc != 0 || rd_len != token_len || memcmp(verify_buf, probe_token, token_len) != 0 || ul_rc != 0) {
-        fprintf(stderr, "[plexor-verify] CHECK data_rw: FAIL (readback/unlink mismatch)\n");
+        fprintf(stderr, "plexor-verify: data_rw fail (readback/unlink mismatch)\n");
         return -1;
     }
 
-    printf("[plexor-verify] CHECK data_rw: PASS (/data mounted rw, fsync & readback ok)\n");
+    printf("plexor-verify: data_rw pass (/data mounted rw, fsync verified)\n");
     return 0;
 }
 
@@ -233,7 +233,7 @@ static int check_network_iface(const char *ifname)
 {
     struct ifaddrs *ifap = NULL;
     if (getifaddrs(&ifap) != 0) {
-        fprintf(stderr, "[plexor-verify] CHECK net_iface: FAIL (getifaddrs: %s)\n", strerror(errno));
+        fprintf(stderr, "plexor-verify: net_iface fail (getifaddrs: %s)\n", strerror(errno));
         return -1;
     }
 
@@ -261,12 +261,12 @@ static int check_network_iface(const char *ifname)
     freeifaddrs(ifap);
 
     if (!found) {
-        fprintf(stderr, "[plexor-verify] CHECK net_iface: FAIL (%s has no active non-loopback IPv4 lease)\n",
+        fprintf(stderr, "plexor-verify: net_iface fail (%s has no active non-loopback IPv4 lease)\n",
                 ifname);
         return -1;
     }
 
-    printf("[plexor-verify] CHECK net_iface: PASS (%s UP+RUNNING ipv4=%s)\n", ifname, ip_str);
+    printf("plexor-verify: net_iface pass (%s up, ipv4=%s)\n", ifname, ip_str);
     return 0;
 }
 
@@ -318,26 +318,26 @@ static int parse_ota_status(ota_status_summary_t *out)
 static int check_ota_resmgr(char expected_slot, ota_status_summary_t *out_summary)
 {
     if (parse_ota_status(out_summary) != 0) {
-        fprintf(stderr, "[plexor-verify] CHECK ota_resmgr: FAIL (cannot read/parse %s)\n", OTA_STATUS_PATH);
+        fprintf(stderr, "plexor-verify: ota_resmgr fail (cannot read or parse %s)\n", OTA_STATUS_PATH);
         return -1;
     }
     if (out_summary->running_slot[0] != expected_slot || out_summary->running_slot[1] != '\0') {
-        fprintf(stderr, "[plexor-verify] CHECK ota_resmgr: FAIL (running_slot='%s' != expected '%c')\n",
+        fprintf(stderr, "plexor-verify: ota_resmgr fail (running_slot='%s' != expected '%c')\n",
                 out_summary->running_slot, expected_slot);
         return -1;
     }
     if (!out_summary->wdt_available) {
-        fprintf(stderr, "[plexor-verify] CHECK ota_resmgr: FAIL (hardware watchdog unavailable)\n");
+        fprintf(stderr, "plexor-verify: ota_resmgr fail (hardware watchdog unavailable)\n");
         return -1;
     }
 
     if (strcmp(out_summary->state, "TRIAL") == 0 &&
         (!out_summary->wdt_enabled || !out_summary->wdt_reboot_enabled)) {
-        fprintf(stderr, "[plexor-verify] CHECK ota_resmgr: FAIL (trial lacks watchdog reset protection)\n");
+        fprintf(stderr, "plexor-verify: ota_resmgr fail (trial lacks watchdog reset protection)\n");
         return -1;
     }
 
-    printf("[plexor-verify] CHECK ota_resmgr: PASS (/dev/ota/status slot=%s state=%s wdt_armed=%s)\n",
+    printf("plexor-verify: ota_resmgr pass (/dev/ota/status slot=%s state=%s wdt_armed=%s)\n",
            out_summary->running_slot, out_summary->state,
            out_summary->wdt_enabled ? "yes" : "no");
     return 0;
@@ -347,7 +347,7 @@ static int check_ota_http(uint16_t port)
 {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
-        fprintf(stderr, "[plexor-verify] CHECK ota_http: FAIL (socket: %s)\n", strerror(errno));
+        fprintf(stderr, "plexor-verify: ota_http fail (socket: %s)\n", strerror(errno));
         return -1;
     }
 
@@ -364,7 +364,7 @@ static int check_ota_http(uint16_t port)
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        fprintf(stderr, "[plexor-verify] CHECK ota_http: FAIL (connect 127.0.0.1:%u: %s)\n",
+        fprintf(stderr, "plexor-verify: ota_http fail (connect 127.0.0.1:%u: %s)\n",
                 (unsigned)port, strerror(errno));
         close(fd);
         return -1;
@@ -380,7 +380,7 @@ static int check_ota_http(uint16_t port)
         ssize_t n = send(fd, req + sent, req_len - sent, 0);
         if (n <= 0) {
             if (n < 0 && errno == EINTR) continue;
-            fprintf(stderr, "[plexor-verify] CHECK ota_http: FAIL (send failed: %s)\n", strerror(errno));
+            fprintf(stderr, "plexor-verify: ota_http fail (send: %s)\n", strerror(errno));
             close(fd);
             return -1;
         }
@@ -402,12 +402,12 @@ static int check_ota_http(uint16_t port)
     resp[rlen] = '\0';
 
     if (strncmp(resp, "HTTP/1.1 200", 12) != 0 || !strstr(resp, "{\"ok\":true}")) {
-        fprintf(stderr, "[plexor-verify] CHECK ota_http: FAIL (unexpected response from 127.0.0.1:%u)\n",
+        fprintf(stderr, "plexor-verify: ota_http fail (unexpected response from 127.0.0.1:%u)\n",
                 (unsigned)port);
         return -1;
     }
 
-    printf("[plexor-verify] CHECK ota_http: PASS (127.0.0.1:%u GET /health -> 200 ok)\n", (unsigned)port);
+    printf("plexor-verify: ota_http pass (127.0.0.1:%u/health 200)\n", (unsigned)port);
     return 0;
 }
 
@@ -429,7 +429,7 @@ static int run_single_hook(const char *full_path, const char *name, char expecte
 {
     pid_t pid = fork();
     if (pid < 0) {
-        fprintf(stderr, "[plexor-verify] CHECK hook:%s: FAIL (fork: %s)\n", name, strerror(errno));
+        fprintf(stderr, "plexor-verify: hook:%s fail (fork: %s)\n", name, strerror(errno));
         return -1;
     }
     if (pid == 0) {
@@ -451,23 +451,23 @@ static int run_single_hook(const char *full_path, const char *name, char expecte
         pid_t w = waitpid(pid, &status, WNOHANG);
         if (w == pid) {
             if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-                printf("[plexor-verify] CHECK hook:%s: PASS\n", name);
+                printf("plexor-verify: hook:%s pass\n", name);
                 return 0;
             }
             if (WIFEXITED(status)) {
-                fprintf(stderr, "[plexor-verify] CHECK hook:%s: FAIL (exit=%d)\n",
+                fprintf(stderr, "plexor-verify: hook:%s fail (exit=%d)\n",
                         name, WEXITSTATUS(status));
             } else if (WIFSIGNALED(status)) {
-                fprintf(stderr, "[plexor-verify] CHECK hook:%s: FAIL (signal=%d)\n",
+                fprintf(stderr, "plexor-verify: hook:%s fail (signal=%d)\n",
                         name, WTERMSIG(status));
             } else {
-                fprintf(stderr, "[plexor-verify] CHECK hook:%s: FAIL (abnormal wait status)\n", name);
+                fprintf(stderr, "plexor-verify: hook:%s fail (abnormal wait status)\n", name);
             }
             return -1;
         }
         if (w < 0) {
             if (errno == EINTR) continue;
-            fprintf(stderr, "[plexor-verify] CHECK hook:%s: FAIL (waitpid: %s)\n", name, strerror(errno));
+            fprintf(stderr, "plexor-verify: hook:%s fail (waitpid: %s)\n", name, strerror(errno));
             return -1;
         }
 
@@ -476,7 +476,7 @@ static int run_single_hook(const char *full_path, const char *name, char expecte
             (void)kill(pid, SIGKILL);
             while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
             }
-            fprintf(stderr, "[plexor-verify] CHECK hook:%s: FAIL (timeout >%ds)\n", name, timeout_sec);
+            fprintf(stderr, "plexor-verify: hook:%s fail (timeout >%ds)\n", name, timeout_sec);
             return -1;
         }
 
@@ -490,10 +490,10 @@ static int run_checks_dir(const char *dir_path, char expected_slot, int timeout_
     DIR *dp = opendir(dir_path);
     if (!dp) {
         if (errno == ENOENT) {
-            printf("[plexor-verify] CHECK hooks: PASS (no %s directory)\n", dir_path);
+            printf("plexor-verify: hooks pass (no %s directory)\n", dir_path);
             return 0;
         }
-        fprintf(stderr, "[plexor-verify] CHECK hooks: FAIL (opendir %s: %s)\n", dir_path, strerror(errno));
+        fprintf(stderr, "plexor-verify: hooks fail (opendir %s: %s)\n", dir_path, strerror(errno));
         return -1;
     }
 
@@ -507,7 +507,7 @@ static int run_checks_dir(const char *dir_path, char expected_slot, int timeout_
         char full[PATH_MAX];
         int n = snprintf(full, sizeof(full), "%s/%s", dir_path, ent->d_name);
         if (n < 0 || (size_t)n >= sizeof(full)) {
-            fprintf(stderr, "[plexor-verify] CHECK hooks: FAIL (path too long: %s)\n", ent->d_name);
+            fprintf(stderr, "plexor-verify: hooks fail (path too long: %s)\n", ent->d_name);
             goto fail;
         }
 
@@ -516,12 +516,12 @@ static int run_checks_dir(const char *dir_path, char expected_slot, int timeout_
         if (!S_ISREG(st.st_mode) || (st.st_mode & 0111) == 0) continue;
 
         if (count >= MAX_HOOKS) {
-            fprintf(stderr, "[plexor-verify] CHECK hooks: FAIL (exceeded max %d hooks)\n", MAX_HOOKS);
+            fprintf(stderr, "plexor-verify: hooks fail (exceeded max %d hooks)\n", MAX_HOOKS);
             goto fail;
         }
         names[count] = strdup(ent->d_name);
         if (!names[count]) {
-            fprintf(stderr, "[plexor-verify] CHECK hooks: FAIL (out of memory)\n");
+            fprintf(stderr, "plexor-verify: hooks fail (out of memory)\n");
             goto fail;
         }
         count++;
@@ -530,7 +530,7 @@ static int run_checks_dir(const char *dir_path, char expected_slot, int timeout_
     dp = NULL;
 
     if (count == 0) {
-        printf("[plexor-verify] CHECK hooks: PASS (0 executable hooks in %s)\n", dir_path);
+        printf("plexor-verify: hooks pass (0 executable hooks in %s)\n", dir_path);
         return 0;
     }
 
@@ -628,7 +628,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    printf("[plexor-verify] Starting one-shot boot verification for Slot %c\n", expected_slot);
+    printf("plexor-verify: verifying slot %c\n", expected_slot);
 
     ota_status_summary_t pre;
     if (check_system_mount() != 0 ||
@@ -638,18 +638,18 @@ int main(int argc, char **argv)
         check_ota_http(http_port) != 0 ||
         run_checks_dir(checks_dir, expected_slot, hook_timeout) != 0) {
         fprintf(stderr,
-                "[plexor-verify] VERIFICATION FAILED -> Slot %c NOT committed (WDT remains armed for rollback)\n",
+                "plexor-verify: verification failed, slot %c not committed (watchdog remains armed)\n",
                 expected_slot);
         return 1;
     }
 
     if (dry_run) {
-        printf("[plexor-verify] ALL CHECKS PASSED (dry-run; Slot %c not modified)\n", expected_slot);
+        printf("plexor-verify: all checks passed (dry-run, slot %c unchanged)\n", expected_slot);
         return 0;
     }
 
     if (write_ota_ctl("commit\n") != 0) {
-        fprintf(stderr, "[plexor-verify] Commit via %s failed: %s (WDT remains armed)\n",
+        fprintf(stderr, "plexor-verify: commit via %s failed: %s (watchdog remains armed)\n",
                 OTA_CTL_PATH, strerror(errno));
         return 1;
     }
@@ -659,16 +659,16 @@ int main(int argc, char **argv)
         post.active_slot[0] != expected_slot ||
         strcmp(post.state, "CONFIRMED") != 0 ||
         !post.wdt_available || post.wdt_enabled) {
-        fprintf(stderr, "[plexor-verify] Post-commit state validation failed (active=%s state=%s wdt=%d)\n",
+        fprintf(stderr, "plexor-verify: post-commit validation failed (active=%s state=%s wdt=%d)\n",
                 post.active_slot, post.state, post.wdt_enabled);
         return 1;
     }
 
     if (strcmp(pre.state, "TRIAL") == 0) {
-        printf("[plexor-verify] ALL CHECKS PASSED -> COMMITTED Slot %c (WDT disarmed; exiting cleanly)\n",
+        printf("plexor-verify: slot %c committed, watchdog disarmed, exiting\n",
                expected_slot);
     } else {
-        printf("[plexor-verify] ALL CHECKS PASSED -> Slot %c CONFIRMED (WDT disarmed; exiting cleanly)\n",
+        printf("plexor-verify: slot %c confirmed, watchdog disarmed, exiting\n",
                expected_slot);
     }
     return 0;

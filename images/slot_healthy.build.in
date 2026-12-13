@@ -24,9 +24,7 @@
     waitfor /dev/ser1 5
     reopen /dev/ser1
 
-    display_msg "========================================================"
-    display_msg "[QNX-PLEXOR] Booting QNX Neutrino 8.0 (v@VERSION@)"
-    display_msg "========================================================"
+    display_msg "qnx: booting Neutrino 8.0 (v@VERSION@)"
 
     pci-server --aspace-enable --config=/proc/boot/pci_server.cfg
     waitfor /dev/pci/server_id_1 5

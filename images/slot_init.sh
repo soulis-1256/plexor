@@ -14,7 +14,7 @@ ROOT_ROLE="ROOT_${SLOT}"
 ROOT_DEV="$(plexor-wdt part "${ROOT_ROLE}")"
 DATA_DEV="$(plexor-wdt part DATA)"
 
-echo "[QNX-SLOT-${SLOT}] Booted Slot ${SLOT}: GPT-resolved ${ROOT_ROLE} -> ${ROOT_DEV}, DATA -> ${DATA_DEV}"
+echo "qnx[${SLOT}]: booting slot ${SLOT} (${ROOT_ROLE}=${ROOT_DEV}, DATA=${DATA_DEV})"
 
 waitfor "${ROOT_DEV}" 5
 # Keep the signed filesystem byte-for-byte intact. Writable state lives on DATA.
@@ -22,14 +22,14 @@ mount -r -t qnx6 "${ROOT_DEV}" /system
 # Check compatibility using only IFS tools, before executing any /system program.
 expected_ifs="$(cat /system/etc/ifs-version)"
 if [ -z "$expected_ifs" ] || [ "$expected_ifs" != "$1" ]; then
-    echo "[QNX-SLOT-${SLOT}] IFS/ROOT release mismatch (booted $1, expected $expected_ifs)"
+    echo "qnx[${SLOT}]: error: IFS/ROOT release mismatch (booted $1, expected $expected_ifs)"
     exit 1
 fi
 
 waitfor "${DATA_DEV}" 5
 mount -t qnx6 "${DATA_DEV}" /data
 
-echo "[QNX-SLOT-${SLOT}] Mounted ${ROOT_ROLE} on /system:"
+echo "qnx[${SLOT}]: mounted ${ROOT_ROLE} on /system (read-only)"
 cat /system/etc/slot-release
 
 # Pet hardware watchdog after storage mount so network bring-up has a full window
@@ -47,7 +47,7 @@ ifconfig vtnet0 up
 
 # Acquire IPv4 lease via DHCP (-4 IPv4-only, -A skip ARP DAD delay, -L no IPv4LL, -w wait for IP)
 dhcpcd -4 -A -L -t 10 -w -f /system/etc/dhcpcd.conf -c /system/etc/dhcpcd-hook.sh vtnet0
-echo "[QNX-SLOT-${SLOT}] Network interface vtnet0 configured:"
+echo "qnx[${SLOT}]: network vtnet0 configured"
 ifconfig vtnet0
 
 # Start Plexor OTA resource manager (/dev/ota/* + HTTP :8080; binds BEFORE daemonizing)
@@ -58,5 +58,5 @@ waitfor /dev/ota/status 5
 plexor-verify -s "${SLOT}"
 plexor-wdt status
 
-echo "[QNX-SLOT-${SLOT}] HEALTHY BOOT COMPLETE"
+echo "qnx[${SLOT}]: boot complete"
 uname -a

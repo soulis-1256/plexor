@@ -182,7 +182,7 @@ static int i6300esb_check_and_clear_prev_reset(EFI_PCI_IO_PROTOCOL *pci)
         UINT16 clr = I6300ESB_TIMEOUT_BIT;
         if (i6300esb_unlock(pci) ||
             EFI_ERROR(pci->Mem.Write(pci, EfiPciIoWidthUint16, 0, I6300ESB_MMIO_RELOAD, 1, &clr))) {
-            puts_ascii("[PLEXOR-UEFI] WARNING: Could not clear previous watchdog reset flag\n");
+            puts_ascii("plexor-uefi: warning: failed to clear previous watchdog reset flag\n");
         }
         return 1;
     }
@@ -346,11 +346,11 @@ static EFI_STATUS persist_transition(EFI_BLOCK_IO_PROTOCOL *bio, int *active_cop
     EFI_STATUS st = meta_write_copy(bio, next, meta, io_buf);
     if (EFI_ERROR(st)) return st;
     *active_copy = next;
-    puts_ascii("[PLEXOR-UEFI] Wrote ping-pong copy ");
+    puts_ascii("plexor-uefi: metadata copy");
     put_u64((uint64_t)next);
-    puts_ascii(" seq=");
+    puts_ascii(" written (seq=");
     put_u64(meta->seq);
-    puts_ascii(" OK\n");
+    puts_ascii(")\n");
     return EFI_SUCCESS;
 }
 
@@ -447,20 +447,20 @@ static EFI_STATUS load_raw_ifs_partition(
     int pe_ok = inspect_pe32p_header(hdr_buf, &pe);
     bs->FreePool(hdr_buf);
     if (pe_ok != 0) {
-        puts_ascii("[PLEXOR-UEFI] ERROR: Raw IFS partition does not contain a valid PE32+ x86_64 image!\n");
+        puts_ascii("plexor-uefi: error: IFS partition has no valid PE32+ x86_64 image\n");
         return EFI_LOAD_ERROR;
     }
 
     uint64_t img_size = pe.raw_file_end;
     if (expected_size != 0u) {
         if (expected_size < pe.raw_file_end || (uint64_t)expected_size > part_bytes) {
-            puts_ascii("[PLEXOR-UEFI] ERROR: Recorded IFS size does not match PE32+ header bounds!\n");
+            puts_ascii("plexor-uefi: error: recorded IFS size does not match PE32+ header bounds\n");
             return EFI_LOAD_ERROR;
         }
         img_size = expected_size;
     }
     if (img_size < 4096u || img_size > part_bytes) {
-        puts_ascii("[PLEXOR-UEFI] ERROR: Raw IFS size exceeds partition bounds!\n");
+        puts_ascii("plexor-uefi: error: IFS size exceeds partition bounds\n");
         return EFI_LOAD_ERROR;
     }
 
@@ -483,7 +483,7 @@ static EFI_STATUS load_raw_ifs_partition(
         if (EFI_ERROR(st) ||
             ranges_overlap(alt, (uint64_t)pages * EFI_PAGE_SIZE, pe.image_base, pe.size_of_image)) {
             if (!EFI_ERROR(st)) bs->FreePages(alt, pages);
-            puts_ascii("[PLEXOR-UEFI] ERROR: Staging buffer collided with fixed QNX ImageBase!\n");
+            puts_ascii("plexor-uefi: error: staging buffer overlaps fixed QNX ImageBase\n");
             return EFI_OUT_OF_RESOURCES;
         }
         phys = alt;
@@ -505,13 +505,13 @@ static EFI_STATUS load_raw_ifs_partition(
         done += chunk;
     }
 
-    puts_ascii("[PLEXOR-UEFI] Loaded raw IFS PE32+ size=");
+    puts_ascii("plexor-uefi: loaded IFS PE32+ (size=");
     put_u64(img_size);
-    puts_ascii(" ImageBase=");
+    puts_ascii(", base=");
     put_hex64(pe.image_base);
-    puts_ascii(" buf=");
+    puts_ascii(", buf=");
     put_hex64(phys);
-    puts_ascii("\n");
+    puts_ascii(")\n");
 
     *out_phys = phys;
     *out_pages = pages;
@@ -522,7 +522,7 @@ static EFI_STATUS load_raw_ifs_partition(
 static void halt_for_watchdog_if_armed(EFI_BOOT_SERVICES *bs, int arm_watchdog)
 {
     if (arm_watchdog) {
-        puts_ascii("[PLEXOR-UEFI] Halting for hardware watchdog reset -> automatic rollback...\n");
+        puts_ascii("plexor-uefi: halting for hardware watchdog reset\n");
         for (;;) {
             bs->Stall(500000);
         }
@@ -536,28 +536,28 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     EFI_BOOT_SERVICES *bs = SystemTable->BootServices;
     gConOut = SystemTable->ConOut;
 
-    puts_ascii("\n========================================================\n");
-    puts_ascii("[PLEXOR-UEFI] QNX 8.0 A/B Boot Switcher v0.2 (Raw IFS)\n");
-    puts_ascii("========================================================\n");
+    puts_ascii("\nplexor-uefi: QNX 8.0 A/B boot switcher\n");
 
     /* 1. Locate Intel 6300ESB PCI hardware watchdog */
     EFI_PCI_IO_PROTOCOL *wdt_pci = find_i6300esb(bs);
     int prev_wdt_reset = 0;
     if (wdt_pci) {
         prev_wdt_reset = i6300esb_check_and_clear_prev_reset(wdt_pci);
-        puts_ascii("[PLEXOR-UEFI] i6300esb PCI watchdog detected (8086:25AB)");
+        puts_ascii("plexor-uefi: watchdog i6300esb (8086:25ab)");
         if (prev_wdt_reset) {
-            puts_ascii(" [PREVIOUS BOOT TRIGGERED WDT RESET!]");
+            puts_ascii(" - previous boot reset by watchdog");
+        } else {
+            puts_ascii(" ready");
         }
         puts_ascii("\n");
     } else {
-        puts_ascii("[PLEXOR-UEFI] WARNING: i6300esb PCI watchdog not found!\n");
+        puts_ascii("plexor-uefi: warning: i6300esb watchdog not found\n");
     }
 
     /* 2. Allocate 4 KiB scratch buffer for ping-pong Block I/O */
     uint8_t *io_buf = NULL;
     if (EFI_ERROR(bs->AllocatePool(EfiLoaderData, PLEXOR_META_BLOCK_SIZE, (void **)&io_buf)) || !io_buf) {
-        puts_ascii("[PLEXOR-UEFI] FATAL: AllocatePool failed\n");
+        puts_ascii("plexor-uefi: error: AllocatePool failed\n");
         return EFI_LOAD_ERROR;
     }
 
@@ -571,22 +571,22 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     if (!meta_bio ||
         EFI_ERROR(meta_read_copy(meta_bio, 0, &c0, io_buf)) ||
         EFI_ERROR(meta_read_copy(meta_bio, 1, &c1, io_buf))) {
-        puts_ascii("[PLEXOR-UEFI] RECOVERY REQUIRED: boot metadata unavailable\n");
+        puts_ascii("plexor-uefi: recovery required: boot metadata unavailable\n");
         bs->FreePool(io_buf);
         return EFI_LOAD_ERROR;
     }
     int active_copy = plexor_meta_select(&c0, &c1);
-    puts_ascii("[PLEXOR-UEFI] PLEXOR_META partition found (copy0=");
-    puts_ascii(plexor_meta_is_valid(&c0) ? "OK" : "BAD");
-    puts_ascii(" seq=");
+    puts_ascii("plexor-uefi: metadata copy0=");
+    puts_ascii(plexor_meta_is_valid(&c0) ? "ok" : "bad");
+    puts_ascii("(seq=");
     put_u64(c0.seq);
-    puts_ascii(", copy1=");
-    puts_ascii(plexor_meta_is_valid(&c1) ? "OK" : "BAD");
-    puts_ascii(" seq=");
+    puts_ascii(") copy1=");
+    puts_ascii(plexor_meta_is_valid(&c1) ? "ok" : "bad");
+    puts_ascii("(seq=");
     put_u64(c1.seq);
     puts_ascii(")\n");
     if (active_copy < 0) {
-        puts_ascii("[PLEXOR-UEFI] RECOVERY REQUIRED: no valid boot metadata\n");
+        puts_ascii("plexor-uefi: recovery required: no valid boot metadata\n");
         bs->FreePool(io_buf);
         return EFI_LOAD_ERROR;
     }
@@ -604,11 +604,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             target_slot = meta.pending_slot;
             arm_watchdog = 1;
             dirty = 1;
-            puts_ascii("[PLEXOR-UEFI] STATE=TRIAL -> booting Slot ");
+            puts_ascii("plexor-uefi: state=TRIAL, booting slot ");
             puts_ascii(target_slot == PLEXOR_SLOT_A ? "A" : "B");
-            puts_ascii(" (tries_left now=");
+            puts_ascii(" (tries_left=");
             put_u64(meta.tries_left);
-            puts_ascii(", wdt=");
+            puts_ascii(", watchdog=");
             put_u64(meta.wdt_timeout_sec);
             puts_ascii("s)\n");
         } else {
@@ -618,20 +618,20 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             meta.last_boot_flags = PLEXOR_LBF_ROLLBACK_EVENT | (prev_wdt_reset ? PLEXOR_LBF_WDT_RESET_SEEN : 0u);
             target_slot = meta.active_slot;
             dirty = 1;
-            puts_ascii("[PLEXOR-UEFI] *** TRIAL EXHAUSTED -> AUTOMATIC ROLLBACK TO SLOT ");
+            puts_ascii("plexor-uefi: trial exhausted, rolling back to slot ");
             puts_ascii(target_slot == PLEXOR_SLOT_A ? "A" : "B");
-            puts_ascii(" (rollback_count=");
+            puts_ascii(" (rollbacks=");
             put_u64(meta.rollback_count);
-            puts_ascii(") ***\n");
+            puts_ascii(")\n");
         }
     } else {
         target_slot = meta.active_slot;
         if (meta.flags & PLEXOR_FLAG_ALWAYS_WDT) {
             arm_watchdog = 1;
         }
-        puts_ascii("[PLEXOR-UEFI] STATE=");
+        puts_ascii("plexor-uefi: state=");
         puts_ascii(meta.state == PLEXOR_STATE_CONFIRMED ? "CONFIRMED" : "ROLLBACK");
-        puts_ascii(" -> booting Slot ");
+        puts_ascii(", booting slot ");
         puts_ascii(target_slot == PLEXOR_SLOT_A ? "A" : "B");
         puts_ascii(" (seq=");
         put_u64(meta.seq);
@@ -641,20 +641,20 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     }
 
     if (dirty && EFI_ERROR(persist_transition(meta_bio, &active_copy, &meta, io_buf))) {
-        puts_ascii("[PLEXOR-UEFI] RECOVERY REQUIRED: boot transition not persisted\n");
+        puts_ascii("plexor-uefi: recovery required: boot transition not persisted\n");
         bs->FreePool(io_buf);
         return EFI_LOAD_ERROR;
     }
 
-    /* 5. Arm hardware watchdog BEFORE loading/starting QNX on trial boots */
+    /* 5. Arm hardware watchdog before loading/starting QNX on trial boots */
     if (arm_watchdog) {
         if (i6300esb_arm(wdt_pci, meta.wdt_timeout_sec) == 0) {
-            puts_ascii("[PLEXOR-UEFI] Armed i6300esb hardware watchdog (");
+            puts_ascii("plexor-uefi: armed i6300esb watchdog (");
             put_u64(meta.wdt_timeout_sec);
-            puts_ascii("s) BEFORE QNX chainload\n");
+            puts_ascii("s)\n");
         } else if (meta.state == PLEXOR_STATE_TRIAL) {
-            /* Fail closed: never boot an unguarded TRIAL candidate without an armed WDT */
-            puts_ascii("[PLEXOR-UEFI] ERROR: Failed to arm i6300esb watchdog -> aborting TRIAL, rolling back!\n");
+            /* Fail closed: never boot an unguarded trial candidate without an armed watchdog */
+            puts_ascii("plexor-uefi: error: watchdog arm failed, aborting trial and rolling back\n");
             meta.state = PLEXOR_STATE_ROLLBACK;
             meta.tries_left = 0;
             meta.rollback_count++;
@@ -662,12 +662,12 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             target_slot = meta.active_slot;
             arm_watchdog = 0;
             if (EFI_ERROR(persist_transition(meta_bio, &active_copy, &meta, io_buf))) {
-                puts_ascii("[PLEXOR-UEFI] RECOVERY REQUIRED: rollback not persisted\n");
+                puts_ascii("plexor-uefi: recovery required: rollback not persisted\n");
                 bs->FreePool(io_buf);
                 return EFI_LOAD_ERROR;
             }
         } else {
-            puts_ascii("[PLEXOR-UEFI] WARNING: Failed to arm i6300esb watchdog on confirmed boot\n");
+            puts_ascii("plexor-uefi: warning: watchdog arm failed on confirmed boot\n");
             arm_watchdog = 0;
         }
     }
@@ -680,14 +680,14 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     const uint8_t *slot_guid = (target_slot == PLEXOR_SLOT_A) ? ifs_a_guid : ifs_b_guid;
     uint32_t expected_ifs_size = (target_slot == PLEXOR_SLOT_A) ? meta.slot_a_ifs_size : meta.slot_b_ifs_size;
 
-    puts_ascii("[PLEXOR-UEFI] Chainloading raw GPT partition ");
+    puts_ascii("plexor-uefi: loading ");
     puts_ascii(target_slot == PLEXOR_SLOT_A ? "IFS_A" : "IFS_B");
     puts_ascii("\n");
 
     EFI_DEVICE_PATH_PROTOCOL *ifs_dp = NULL;
     EFI_BLOCK_IO_PROTOCOL *ifs_bio = find_gpt_partition_by_guid(bs, slot_guid, &ifs_dp);
     if (!ifs_bio) {
-        puts_ascii("[PLEXOR-UEFI] ERROR: Target raw IFS partition not found!\n");
+        puts_ascii("plexor-uefi: error: target IFS partition not found\n");
         halt_for_watchdog_if_armed(bs, arm_watchdog);
         return EFI_NOT_FOUND;
     }
@@ -697,7 +697,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     UINTN img_size = 0;
     EFI_STATUS st = load_raw_ifs_partition(bs, ifs_bio, expected_ifs_size, &img_phys, &img_pages, &img_size);
     if (EFI_ERROR(st)) {
-        puts_ascii("[PLEXOR-UEFI] ERROR: Failed to load raw IFS partition: ");
+        puts_ascii("plexor-uefi: error: failed to load IFS partition: ");
         put_hex64(st);
         puts_ascii("\n");
         halt_for_watchdog_if_armed(bs, arm_watchdog);
@@ -708,7 +708,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     st = bs->LoadImage(FALSE, ImageHandle, ifs_dp, (void *)(uintptr_t)img_phys, img_size, &child_handle);
     bs->FreePages(img_phys, img_pages);
     if (EFI_ERROR(st)) {
-        puts_ascii("[PLEXOR-UEFI] ERROR: LoadImage(SourceBuffer) failed: ");
+        puts_ascii("plexor-uefi: error: LoadImage failed: ");
         put_hex64(st);
         puts_ascii("\n");
         halt_for_watchdog_if_armed(bs, arm_watchdog);
@@ -716,7 +716,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     }
 
     st = bs->StartImage(child_handle, NULL, NULL);
-    puts_ascii("[PLEXOR-UEFI] ERROR: StartImage returned unexpectedly: ");
+    puts_ascii("plexor-uefi: error: StartImage returned unexpectedly: ");
     put_hex64(st);
     puts_ascii("\n");
     halt_for_watchdog_if_armed(bs, arm_watchdog);

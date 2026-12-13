@@ -2,7 +2,7 @@
 
 **System:** Plexor — Power-Cut & Crash-Resilient A/B OS OTA Engine for QNX Neutrino 8.0
 **Reference Platform:** QEMU Q35 (x86_64), OVMF UEFI, GPT and emulated Intel 6300ESB PCI watchdog
-**License:** Apache-2.0 (clean-room C11)
+**License:** Apache-2.0 (C11)
 
 ---
 

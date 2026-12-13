@@ -44,11 +44,11 @@ OVMF_VARS_SRC = os.environ.get("OVMF_VARS_SRC", "/usr/share/OVMF/OVMF_VARS_4M.fd
 
 # Strip ANSI CSI/OSC escape sequences emitted by OVMF firmware over serial
 ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07|[PX^_].*?\x1b\\|[@-Z\\-_])")
-WDT_ARM_RE = re.compile(r"Armed i6300esb hardware watchdog \((\d+)s\)")
-BOOT_SLOT_RE = re.compile(r"STATE=(TRIAL|CONFIRMED|ROLLBACK) -> booting Slot ([AB])")
-ROLLBACK_SLOT_RE = re.compile(r"AUTOMATIC ROLLBACK TO SLOT ([AB])")
-VERIFY_CHECK_RE = re.compile(r"\[plexor-verify\] CHECK (.+?): (PASS|FAIL)")
-BOOT_VER_RE = re.compile(r"\[QNX-PLEXOR\] Booting QNX Neutrino 8\.0 \(([^)]+)\)")
+WDT_ARM_RE = re.compile(r"plexor-uefi: armed i6300esb watchdog \((\d+)s\)")
+BOOT_SLOT_RE = re.compile(r"plexor-uefi: state=(TRIAL|CONFIRMED|ROLLBACK), booting slot ([AB])")
+ROLLBACK_SLOT_RE = re.compile(r"plexor-uefi: trial exhausted, rolling back to slot ([AB])")
+VERIFY_CHECK_RE = re.compile(r"plexor-verify: (system_mount|data_rw|net_iface|ota_resmgr|ota_http|hook:\S+|hooks) (pass|fail)(?:$|\s)")
+BOOT_VER_RE = re.compile(r"qnx: booting Neutrino 8\.0 \((v[^)]+)\)")
 
 BUNDLE_SPECS = [
     {
@@ -122,25 +122,26 @@ def alloc_free_port() -> int:
 
 
 def classify_serial_line(text: str) -> str:
-    upper = text.upper()
-    if text.startswith("[CONSOLE]"):
+    lower = text.lower()
+    if text.startswith("console:"):
         return "console"
     if (
-        "AUTOMATIC ROLLBACK" in upper
-        or "STATE=ROLLBACK" in upper
-        or "WDT RESET" in upper
-        or ": FAIL" in upper
-        or "FAILED" in upper
-        or "ERROR:" in upper
-        or "HANG" in upper
-        or "SIGKILL" in upper
+        "rolling back to slot" in lower
+        or "state=rollback" in lower
+        or "reset by watchdog" in lower
+        or " fail" in lower
+        or "failed" in lower
+        or "error:" in lower
+        or "stalled" in lower
+        or "sigkill" in lower
+        or "recovery required" in lower
     ):
         return "fault"
-    if "[PLEXOR-UEFI]" in text:
+    if text.startswith("plexor-uefi:"):
         return "uefi"
-    if "[plexor-verify]" in text or "[plexord]" in text or "[plexor-wdt]" in text:
+    if text.startswith(("plexor-verify:", "plexord:", "plexor-wdt:", "plexor-check[")):
         return "verify"
-    if "[QNX-" in text:
+    if text.startswith("qnx"):
         return "qnx"
     return "plain"
 
@@ -461,7 +462,7 @@ class MissionControlController:
             self._last_boot_reason = "power_cut_recovery" if was_power_cut else "cold"
 
             line = self._append_serial(
-                f"[CONSOLE] Cold-booting QEMU Q35 + OVMF + i6300esb (pid={proc.pid}, hostfwd=:{port} -> QNX :8080)"
+                f"console: cold-booting QEMU Q35 + OVMF + i6300esb (pid={proc.pid}, hostfwd=:{port} -> QNX :8080)"
             )
             if was_power_cut:
                 self._record_event(
@@ -512,7 +513,7 @@ class MissionControlController:
             self._boot_pipeline["wdt_armed"] = False
             self._power_cut_count += 1
             self._last_transition_ts = now_hms()
-            line = self._append_serial(f"[CONSOLE] POWER CUT: Instant SIGKILL sent to QEMU pid={pid} ({reason})")
+            line = self._append_serial(f"console: power cut (SIGKILL pid={pid}, {reason})")
             self._record_event(
                 "error",
                 event_title or "Power cut (SIGKILL)",
@@ -606,7 +607,7 @@ class MissionControlController:
             self._trial_committed = False
             self._self_test_event_id = None
             self._last_boot_reason = "reboot"
-            line = self._append_serial("[CONSOLE] Triggered clean QNX sysmgr_reboot() via POST /reboot")
+            line = self._append_serial("console: triggered clean QNX reboot via POST /reboot")
             self._record_event("info", "Clean reboot", "Rebooting into the new update")
         self._broadcast("serial", {"line": line})
         self.broadcast_state()
@@ -690,7 +691,7 @@ class MissionControlController:
                 "last_message": "",
             }
             line = self._append_serial(
-                f"[CONSOLE] Pushing '{label}' ({len(data)} bytes) -> QNX Slot {target_slot} (reboot={int(reboot)})"
+                f"console: pushing '{label}' ({len(data)} bytes) to slot {target_slot} (reboot={int(reboot)})"
             )
             size_mib = payload_total / (1024 * 1024)
             ver_tag = format_short_ver(hdr_version) if hdr_version else label
@@ -961,7 +962,7 @@ class MissionControlController:
                         "root_size": 0,
                         "ts": None,
                     }
-            line = self._append_serial(f"[CONSOLE] {msg}")
+            line = self._append_serial(f"console: {msg}")
             self._record_event(level, ev_title, ev_detail)
             if ok and reboot and not deferred_reboot:
                 self._reboot_epoch += 1
@@ -1016,7 +1017,7 @@ class MissionControlController:
                 bp_fresh["booting_slot"] = staged_slot
                 bp_fresh["boot_mode"] = "TRIAL"
                 self._boot_pipeline = bp_fresh
-                rline = self._append_serial(f"[CONSOLE] Rebooting into staged Slot {staged_slot} via POST /reboot")
+                rline = self._append_serial(f"console: rebooting into staged slot {staged_slot} via POST /reboot")
                 self._record_event(
                     "info",
                     f"Rebooting into Slot {staged_slot}",
@@ -1041,7 +1042,7 @@ class MissionControlController:
                 return False
             bp = self._boot_pipeline
 
-            if "[PLEXOR-UEFI] QNX 8.0 A/B Boot Switcher" in text:
+            if "plexor-uefi: QNX 8.0 A/B boot switcher" in text:
                 prev_slot = bp["booting_slot"] if bp["stage"] == "ovmf" else None
                 prev_mode = bp["boot_mode"] if bp["stage"] == "ovmf" else None
                 self._reboot_epoch += 1
@@ -1058,7 +1059,7 @@ class MissionControlController:
                 self._boot_pipeline = fresh
                 return True
 
-            if "PREVIOUS BOOT TRIGGERED WDT RESET!" in text:
+            if "previous boot reset by watchdog" in text:
                 bp["wdt_reset_seen"] = True
                 self._record_event(
                     "error",
@@ -1067,12 +1068,12 @@ class MissionControlController:
                 )
                 changed = True
 
-            if "[PLEXOR-UEFI] RECOVERY REQUIRED:" in text:
-                self._record_event("error", "Recovery required", text.split("REQUIRED:", 1)[1].strip())
+            if "plexor-uefi: recovery required:" in text:
+                self._record_event("error", "Recovery required", text.split("recovery required:", 1)[1].strip())
                 return True
 
             if (
-                "PLEXOR_META partition found" in text
+                "plexor-uefi: metadata copy0=" in text
                 and self._last_boot_reason == "power_cut_recovery"
                 and not self._meta_recovery_logged
             ):
@@ -1122,7 +1123,7 @@ class MissionControlController:
                 )
                 changed = True
 
-            if "[QNX-PLEXOR] Booting QNX Neutrino 8.0" in text:
+            if "qnx: booting Neutrino 8.0 (v" in text:
                 m_ver = BOOT_VER_RE.search(text)
                 ver_txt = format_short_ver(m_ver.group(1)) if m_ver else ""
                 slot_hint = bp["booting_slot"] or (self._disk_meta or {}).get("active_slot", "A")
@@ -1135,7 +1136,7 @@ class MissionControlController:
                     f"QNX 8.0 {ver_txt} starting on Slot {slot_hint}".replace("  ", " "),
                 )
                 changed = True
-            elif "[QNX-SLOT-B-HANG]" in text:
+            elif "qnx: startup stalled" in text:
                 bp["stage"] = "hang_or_fail"
                 if not self._hang_event_logged:
                     self._hang_event_logged = True
@@ -1145,13 +1146,13 @@ class MissionControlController:
                         "Startup paused · awaiting hardware watchdog reset",
                     )
                 changed = True
-            elif "[plexord] Listening on" in text:
+            elif "plexord: listening on" in text:
                 self._awaiting_uefi_banner = False
                 if not bp["rollback_triggered"] and bp["stage"] != "hang_or_fail":
                     bp["stage"] = "network"
                 self._poll_wake.set()
                 changed = True
-            elif "[plexor-verify] Starting one-shot boot verification" in text:
+            elif "plexor-verify: verifying slot" in text:
                 bp["stage"] = "verify"
                 bp["checks"] = []
                 self._self_test_event_id = None
@@ -1162,11 +1163,27 @@ class MissionControlController:
                         "Running boot health checks on the new OS",
                     )
                 changed = True
-            elif "[plexor-verify] CHECK " in text:
+            elif "plexor-verify: verification failed" in text:
+                bp["stage"] = "hang_or_fail"
+                self._record_event(
+                    "error",
+                    "Commit vetoed",
+                    "Update stays unconfirmed · hardware watchdog stays armed",
+                )
+                changed = True
+            elif "plexor-verify: slot " in text and ("committed," in text or "confirmed," in text):
+                bp["stage"] = "committed"
+                bp["wdt_armed"] = False
+                if "committed," in text:
+                    self._trial_committed = True
+                self._awaiting_uefi_banner = False
+                self._poll_wake.set()
+                changed = True
+            else:
                 m_chk = VERIFY_CHECK_RE.search(text)
                 if m_chk:
                     chk_name = m_chk.group(1).strip()
-                    chk_ok = m_chk.group(2) == "PASS"
+                    chk_ok = m_chk.group(2) == "pass"
                     bp["checks"].append({
                         "name": chk_name,
                         "status": "pass" if chk_ok else "fail",
@@ -1185,22 +1202,6 @@ class MissionControlController:
                             f"Check '{chk_name}' failed · OS booted, app is unhealthy",
                         )
                     changed = True
-            elif "[plexor-verify] VERIFICATION FAILED" in text:
-                bp["stage"] = "hang_or_fail"
-                self._record_event(
-                    "error",
-                    "Commit vetoed",
-                    "Update stays unconfirmed · hardware watchdog stays armed",
-                )
-                changed = True
-            elif "[plexor-verify] ALL CHECKS PASSED" in text:
-                bp["stage"] = "committed"
-                bp["wdt_armed"] = False
-                if "COMMITTED Slot" in text:
-                    self._trial_committed = True
-                self._awaiting_uefi_banner = False
-                self._poll_wake.set()
-                changed = True
         return changed
 
     def _serial_reader(self, proc: subprocess.Popen[bytes]) -> None:
@@ -1265,7 +1266,7 @@ class MissionControlController:
                     self._vm_state = "off"
                 self._agent_reachable = False
                 self._target_status = None
-                line = self._append_serial(f"[CONSOLE] QEMU process exited (rc={rc})")
+                line = self._append_serial(f"console: QEMU exited (rc={rc})")
                 if not was_cut and rc != 0:
                     self._record_event(
                         "error",

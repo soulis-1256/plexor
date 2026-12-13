@@ -5,7 +5,7 @@ set -e
 
 for node in /dev/pci/server_id_1 /dev/hd0 /dev/random /dev/socket /dev/ota/status; do
     if [ ! -e "${node}" ]; then
-        echo "[10-core-devs] Missing required QNX device node: ${node}" >&2
+        echo "plexor-check[10-core-devs]: missing device node ${node}" >&2
         exit 1
     fi
 done

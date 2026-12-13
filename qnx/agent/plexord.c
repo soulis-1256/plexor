@@ -530,7 +530,7 @@ int main(int argc, char **argv)
         case 'p': {
             long p = strtol(optarg, NULL, 10);
             if (p <= 0 || p > 65535) {
-                fprintf(stderr, "[plexord] Invalid port: %s\n", optarg);
+                fprintf(stderr, "plexord: invalid port: %s\n", optarg);
                 return 1;
             }
             port = (uint16_t)p;
@@ -548,7 +548,7 @@ int main(int argc, char **argv)
         case 's':
             slot_override = parse_slot_arg(optarg);
             if (slot_override < 0) {
-                fprintf(stderr, "[plexord] Invalid slot: %s (expected A or B)\n", optarg);
+                fprintf(stderr, "plexord: invalid slot: %s (expected A or B)\n", optarg);
                 return 1;
             }
             break;
@@ -564,7 +564,7 @@ int main(int argc, char **argv)
     if (slot_override >= 0) {
         running_slot = (uint8_t)slot_override;
     } else if (detect_running_slot(disk_dev, &running_slot) != 0) {
-        fprintf(stderr, "[plexord] Failed to determine booted slot from %s: %s\n",
+        fprintf(stderr, "plexord: failed to determine booted slot from %s: %s\n",
                 disk_dev, strerror(errno));
         return 1;
     }
@@ -578,7 +578,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    printf("[plexord] Listening on 0.0.0.0:%u (slot=%c, disk=%s, pubkey=%s)\n",
+    printf("plexord: listening on 0.0.0.0:%u (slot=%c, disk=%s, pubkey=%s)\n",
            (unsigned)port, plexor_slot_char(running_slot), disk_dev, pubkey_path);
     fflush(stdout);
 
