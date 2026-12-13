@@ -9,7 +9,7 @@
 
 **Self-recovering A/B OS updates for QNX 8.0.**
 
-A failed update on a remote robot, industrial controller, or edge machine shouldn't require sending a technician across the country to recover it. Plexor keeps two full copies of QNX 8.0 on disk, writes signed updates only to the spare slot, and arms a hardware watchdog in UEFI **before QNX starts**. Once the new system proves healthy, the verifier confirms the slot, disarms the watchdog, and **exits** — leaving no permanent health-check process behind.
+A failed update on a remote robot, industrial controller, or edge machine shouldn't require sending a technician across the country to recover it. Plexor keeps two full copies of QNX 8.0 on disk, writes signed updates only to the spare slot, and arms a hardware watchdog in UEFI **before QNX starts**. Once the new system proves healthy, the verifier confirms the slot, disarms the watchdog, and **exits**, leaving no permanent health-check process behind.
 
 The reference target runs **QNX Neutrino 8.0 (`x86_64`)** on **QEMU Q35** with **OVMF UEFI** and an emulated **Intel `i6300esb` PCI watchdog**. The browser console triggers scenarios and displays live state; all slot selection, signature verification, and rollback decisions run inside the target.
 
@@ -31,7 +31,7 @@ make console
 
 Open [http://127.0.0.1:3000](http://127.0.0.1:3000) to walk through safe updates, signature and downgrade checks, boot stalls, failed health checks, and mid-write power cuts.
 
-- **First run:** Builds the pinned Docker toolchain container, generates an ephemeral Ed25519 development keypair in `build/`, compiles the UEFI switcher and QNX images, and boots QNX (~2–3 minutes; later runs reuse the cached container).
+- **First run:** Builds the pinned Docker toolchain container, generates an ephemeral Ed25519 development keypair in `build/`, compiles the UEFI switcher and QNX images, and boots QNX (~2-3 minutes; later runs reuse the cached container).
 - **Custom QNX paths:** Make mounts `~/qnx800` and `~/.qnx` read-only by default. Override them if your install lives elsewhere:
   ```bash
   QNX_SDP_DIR=/path/to/qnx800 QNX_CFG_DIR=/path/to/.qnx make console
@@ -77,7 +77,7 @@ Runs headless inside Docker: firmware block-I/O fault injection ([tests/uefi_met
 ## Scope
 
 - **Local development endpoints:** The console and guest HTTP API bind only to `127.0.0.1`.
-- **Bundle vs. transport auth:** Ed25519 signatures authorize bundle contents, not HTTP callers — production deployments must isolate or authenticate control endpoints.
+- **Bundle vs. transport auth:** Ed25519 signatures authorize bundle contents, not HTTP callers. Production deployments must isolate or authenticate control endpoints.
 - **Emulated storage:** QEMU power-cut tests verify software safety across abrupt process termination, not a specific physical flash controller's write cache.
 
 For partition layouts, metadata ABI, porting notes, and the full threat model, see [SPEC.md](SPEC.md).

@@ -4,10 +4,10 @@
     <source media="(prefers-color-scheme: light)" srcset="assets/plexor-mark-light.svg" />
     <img src="assets/plexor-mark-light.svg" width="28" height="28" alt="" />
   </picture>
-  &nbsp;Plexor — Technical Specification (<code>SPEC.md</code>)
+  &nbsp;Plexor: Technical Specification (<code>SPEC.md</code>)
 </h1>
 
-**System:** Plexor — Self-recovering A/B OS updates for QNX 8.0
+**System:** Plexor (Self-recovering A/B OS updates for QNX 8.0)
 **Reference Platform:** QEMU Q35 (x86_64), OVMF UEFI, GPT, and emulated Intel 6300ESB PCI watchdog
 **License:** Apache-2.0 (C11)
 
@@ -110,7 +110,7 @@ All partitions are 1 MiB aligned on a standard GPT disk (512-byte sectors) with 
 
 **Read-only `/system` and paired releases:** `slot_init.sh` mounts the selected QNX6 root filesystem read-only on `/system`; writable state lives on `/data`. Before running binaries from `/system`, it compares the release string embedded in the IFS with `/system/etc/ifs-version`. A mismatch stops startup and leaves the trial watchdog armed.
 
-**One-shot boot verification:** `slot_init.sh` invokes `plexor-verify` once per boot. It checks the `/system` mount and parses the Ed25519 public key, writes and reads back a synced probe on `/data`, checks for a non-loopback IPv4 lease, reads `/dev/ota/status`, queries local HTTP `/health`, and runs executable hooks in `/system/etc/plexor/checks.d/` in sorted order with per-hook timeouts. Only after all checks pass does it write `commit` to `/dev/ota/ctl`, confirm the watchdog is disarmed, and exit — leaving no background health-check process running. The agent persists the confirmed record before disarming the watchdog. Failed checks leave the watchdog running so the next boot rolls back.
+**One-shot boot verification:** `slot_init.sh` invokes `plexor-verify` once per boot. It checks the `/system` mount and parses the Ed25519 public key, writes and reads back a synced probe on `/data`, checks for a non-loopback IPv4 lease, reads `/dev/ota/status`, queries local HTTP `/health`, and runs executable hooks in `/system/etc/plexor/checks.d/` in sorted order with per-hook timeouts. Only after all checks pass does it write `commit` to `/dev/ota/ctl`, confirm the watchdog is disarmed, and exit, leaving no background health-check process running. The agent persists the confirmed record before disarming the watchdog. Failed checks leave the watchdog running so the next boot rolls back.
 
 ---
 
@@ -171,7 +171,7 @@ The console and guest HTTP endpoints are built for an isolated development machi
 ### Out of Scope (Not Claimed)
 - Physical replacement or corruption of host UEFI firmware (`OVMF` / SPI flash) or `BOOTX64.EFI` on the ESP.
 - Underlying flash/disk hardware death or physical JTAG/DMA attacks.
-- Non-x86_64 bootloaders (ARM64/U-Boot) in the reference binaries — supported architecturally via `PLEXOR_META` and `plexor_wdt_ops_t`, without shipped board binaries yet.
+- Non-x86_64 bootloaders (ARM64/U-Boot) in the reference binaries (supported architecturally via `PLEXOR_META` and `plexor_wdt_ops_t`, without shipped board binaries yet).
 
 ---
 
@@ -180,7 +180,7 @@ The console and guest HTTP endpoints are built for an isolated development machi
 - **Containerized Toolchain:** All builds, console UI bundling, and QEMU tests run inside the pinned **`Dockerfile`** (Ubuntu 24.04 with `clang`, `lld`, `mtools`, `dosfstools`, `parted`, `openssl`, `python3`, `bun` 1.4.5, `qemu-system-x86`, `ovmf`). Running `make` on the host dispatches into Docker via `tools/docker-dev.sh`.
 - **Host vs. Target Split:** QNX SDP 8.0 (`qcc`, `mkifs`, `mkqnx6fsimg`) compiles all QNX target artifacts inside the container from the host's read-only SDP mount.
 - **License / EULA Compliance:** Neither `~/qnx800` nor `~/.qnx` is copied into Docker images or committed to Git. `tools/docker-dev.sh` mounts both read-only at runtime, copies `~/.qnx` into an ephemeral container-local `/tmp/qnx-home/.qnx` so QNX lockfiles never touch host files, maps the caller's UID/GID, and passes `/dev/kvm` when available.
-- **Rootless QEMU:** Uses `-netdev user,hostfwd=...` — never requires `sudo` or host bridge interfaces.
+- **Rootless QEMU:** Uses `-netdev user,hostfwd=...` and never requires `sudo` or host bridge interfaces.
 
 ---
 
