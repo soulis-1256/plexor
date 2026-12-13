@@ -1,7 +1,8 @@
-# Deliberately Broken / Hanging QNX 8.0 x86_64 UEFI IFS — Slot B (Hang Test)
-# Simulates an early kernel/service hang during trial boot:
-# NEVER pets i6300esb and NEVER commits Slot B -> hardware watchdog MUST reset
-# the VM and UEFI BOOTX64.EFI MUST roll back automatically to Slot A!
+# Deliberately Stalling QNX 8.0 x86_64 UEFI IFS — Boot Stall Fault Test
+# Simulates an early startup stall during trial boot before storage, networking,
+# plexord, or plexor-verify start: NEVER pets i6300esb and NEVER commits the
+# trial slot -> hardware watchdog MUST reset the VM and UEFI BOOTX64.EFI MUST
+# roll back automatically to the previous confirmed slot.
 
 [search=${QNX_TARGET}/x86_64:${QNX_TARGET}/x86_64/boot/sys:build]
 [image=64m]

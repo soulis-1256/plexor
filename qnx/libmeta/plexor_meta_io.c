@@ -119,6 +119,10 @@ int plexor_meta_io_write_next(
         errno = EINVAL;
         return -1;
     }
+    if (next->seq == UINT64_MAX) {
+        errno = EOVERFLOW;
+        return -1;
+    }
 
     int target_copy = (current_copy == 0) ? 1 : 0;
     next->magic = PLEXOR_META_MAGIC;

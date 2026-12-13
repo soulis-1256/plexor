@@ -109,7 +109,7 @@ The startup script in the boot image mounts the selected QNX6 filesystem read-on
 
 **One-shot boot verification**
 
-`slot_init.sh` invokes `plexor-verify` once per boot. It checks the system mount and parses the Ed25519 public key, writes and reads back a synced probe on `/data`, checks for an IPv4 address, reads `/dev/ota/status`, queries local HTTP `/health` and runs the executable hooks in `/system/etc/plexor/checks.d/` in order with a timeout. Only after these checks pass does it request a commit through `/dev/ota/ctl`. The agent persists the boot record before disarming the trial watchdog. Failed checks leave the timer running so that the next boot can roll back.
+`slot_init.sh` invokes `plexor-verify` once per boot. It checks the system mount and parses the Ed25519 public key, writes and reads back a synced probe on `/data`, checks for an IPv4 address, reads `/dev/ota/status`, queries local HTTP `/health` and runs the executable hooks in `/system/etc/plexor/checks.d/` in order with a timeout. Only after these checks pass does it request a commit through `/dev/ota/ctl`, confirm the watchdog is disarmed, and exit cleanly — leaving no permanent background health-check process behind. The agent persists the boot record before disarming the trial watchdog. Failed checks leave the timer running so that the next boot can roll back.
 
 ---
 
