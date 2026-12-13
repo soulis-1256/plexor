@@ -30,7 +30,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     tabLabel: 'Security',
     title: 'Tamper & Downgrade Gate',
     whatItTests:
-      'Sends a tampered update with a forged Ed25519 signature and an older v1.0.0 release. Plexor verifies both from the 256-byte header before touching disk.',
+      'Sends a tampered update with a forged Ed25519 signature and an older v1 release. Plexor verifies both from the 256-byte header before touching disk.',
     whatToWatch:
       'Both attacks trigger HTTP 403 / 409 stamps immediately while both OS slots stay at 0 MiB written.',
     nextId: '03_hang',
@@ -63,7 +63,7 @@ export const SCENARIOS: readonly ScenarioSpec[] = [
     tabLabel: 'Power Cut',
     title: 'Mid-Update Power Cut',
     whatItTests:
-      'Starts streaming a new OS into the Standby slot and cuts VM power abruptly 6 MiB in. Cold boot checks that the original slot, version and boot record stayed the same.',
+      'Starts streaming a new OS into the Standby slot and cuts VM power abruptly 14 MiB in. Cold boot checks that the original slot, version and boot record stayed the same.',
     whatToWatch:
       'The red cut line stays isolated inside the spare slot; Cold Boot brings QNX straight back on the intact running slot.',
     nextId: null,
@@ -186,10 +186,10 @@ export function getNextSafeUpdateBundle(state: ConsoleSnapshot): {
   const minEpoch = getMinEpoch(state);
   const targetSlot = getStandbySlot(state);
   if (minEpoch <= 1) {
-    return { bundleId: 'v2.0.0', version: 'v2.0.0', targetSlot, available: true };
+    return { bundleId: 'v2.0.0', version: 'v2', targetSlot, available: true };
   }
   if (minEpoch === 2) {
-    return { bundleId: 'v3.0.0', version: 'v3.0.0', targetSlot, available: true };
+    return { bundleId: 'v3.0.0', version: 'v3', targetSlot, available: true };
   }
-  return { bundleId: 'v3.0.0', version: 'v3.0.0', targetSlot, available: false };
+  return { bundleId: 'v3.0.0', version: 'v3', targetSlot, available: false };
 }

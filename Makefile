@@ -170,6 +170,11 @@ $(BUILD)/root_v2_badcheck.build: images/system.build.in | $(BUILD)
 	    images/system.build.in > $@
 	printf '\n# Fault-injection verification hook (vetoes trial boot -> WDT rollback)\n[perms=0755] etc/plexor/checks.d/50-app-selftest=images/check_fail_selftest.sh\n' >> $@
 
+$(BUILD)/root_v3_badcheck.build: images/system.build.in | $(BUILD)
+	sed -e 's/^VERSION=@VERSION@/VERSION=3.0.0-badcheck/' -e 's/@VERSION@/3.0.0/g' -e 's/@BUILD@/fault-selftest-fail/g' \
+	    images/system.build.in > $@
+	printf '\n# Fault-injection verification hook (vetoes trial boot -> WDT rollback)\n[perms=0755] etc/plexor/checks.d/50-app-selftest=images/check_fail_selftest.sh\n' >> $@
+
 $(BUILD)/root_v1.img: $(BUILD)/root_v1.build images/dhcpcd_hook.sh images/check_core_devs.sh \
                       $(BUILD)/plexord $(BUILD)/plexor-verify $(BUILD)/dev-keys/pub.pem | $(BUILD)
 	source $(QNX_ENV) && mkqnx6fsimg -n $(BUILD)/root_v1.build $@
@@ -187,12 +192,18 @@ $(BUILD)/root_v2_badcheck.img: $(BUILD)/root_v2_badcheck.build images/dhcpcd_hoo
                                $(BUILD)/plexord $(BUILD)/plexor-verify $(BUILD)/dev-keys/pub.pem | $(BUILD)
 	source $(QNX_ENV) && mkqnx6fsimg -n $(BUILD)/root_v2_badcheck.build $@
 
+$(BUILD)/root_v3_badcheck.img: $(BUILD)/root_v3_badcheck.build images/dhcpcd_hook.sh \
+                               images/check_core_devs.sh images/check_fail_selftest.sh \
+                               $(BUILD)/plexord $(BUILD)/plexor-verify $(BUILD)/dev-keys/pub.pem | $(BUILD)
+	source $(QNX_ENV) && mkqnx6fsimg -n $(BUILD)/root_v3_badcheck.build $@
+
 $(BUILD)/data.img: images/data.build | $(BUILD)
 	source $(QNX_ENV) && mkqnx6fsimg -n images/data.build $@
 
 # 7. Signed full-OS .pxb update bundles (Ed25519 + SHA-256)
 bundles: $(BUILD)/update-v2.0.0.pxb $(BUILD)/update-v3.0.0.pxb $(BUILD)/update-v2-hang.pxb \
-         $(BUILD)/update-v2-badcheck.pxb $(BUILD)/update-v1-downgrade.pxb
+         $(BUILD)/update-v3-hang.pxb $(BUILD)/update-v2-badcheck.pxb $(BUILD)/update-v3-badcheck.pxb \
+         $(BUILD)/update-v1-downgrade.pxb
 
 $(BUILD)/update-v2.0.0.pxb: $(BUILD)/plexor-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/OS_V2.EFI $(BUILD)/root_v2.img
 	$(BUILD)/plexor-bundle sign --priv $(BUILD)/dev-keys/priv.pem \
@@ -212,10 +223,22 @@ $(BUILD)/update-v2-hang.pxb: $(BUILD)/plexor-bundle $(BUILD)/dev-keys/priv.pem $
 	    --ifs $(BUILD)/SLOT_B_HANG.EFI --root $(BUILD)/root_v2.img --out $@
 	$(BUILD)/plexor-bundle verify --pub $(BUILD)/dev-keys/pub.pem $@
 
+$(BUILD)/update-v3-hang.pxb: $(BUILD)/plexor-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/SLOT_B_HANG.EFI $(BUILD)/root_v3.img
+	$(BUILD)/plexor-bundle sign --priv $(BUILD)/dev-keys/priv.pem \
+	    --version 3.0.0-hang --epoch 3 --tries 1 --wdt 8 \
+	    --ifs $(BUILD)/SLOT_B_HANG.EFI --root $(BUILD)/root_v3.img --out $@
+	$(BUILD)/plexor-bundle verify --pub $(BUILD)/dev-keys/pub.pem $@
+
 $(BUILD)/update-v2-badcheck.pxb: $(BUILD)/plexor-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/OS_V2.EFI $(BUILD)/root_v2_badcheck.img
 	$(BUILD)/plexor-bundle sign --priv $(BUILD)/dev-keys/priv.pem \
-	    --version 2.0.0-badcheck --epoch 3 --tries 1 --wdt 8 \
+	    --version 2.0.0-badcheck --epoch 2 --tries 1 --wdt 8 \
 	    --ifs $(BUILD)/OS_V2.EFI --root $(BUILD)/root_v2_badcheck.img --out $@
+	$(BUILD)/plexor-bundle verify --pub $(BUILD)/dev-keys/pub.pem $@
+
+$(BUILD)/update-v3-badcheck.pxb: $(BUILD)/plexor-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/OS_V3.EFI $(BUILD)/root_v3_badcheck.img
+	$(BUILD)/plexor-bundle sign --priv $(BUILD)/dev-keys/priv.pem \
+	    --version 3.0.0-badcheck --epoch 3 --tries 1 --wdt 8 \
+	    --ifs $(BUILD)/OS_V3.EFI --root $(BUILD)/root_v3_badcheck.img --out $@
 	$(BUILD)/plexor-bundle verify --pub $(BUILD)/dev-keys/pub.pem $@
 
 $(BUILD)/update-v1-downgrade.pxb: $(BUILD)/plexor-bundle $(BUILD)/dev-keys/priv.pem $(BUILD)/OS_V1.EFI $(BUILD)/root_v1.img

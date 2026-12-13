@@ -14,6 +14,7 @@ import { InspectorDrawer } from './components/InspectorDrawer';
 import { ScenarioGuide } from './components/ScenarioGuide';
 import { SystemDiagram, type DemoFocusOverride } from './components/SystemDiagram';
 import {
+  formatShortVersion,
   getActiveSlot,
   getMinEpoch,
   getNextSafeUpdateBundle,
@@ -167,9 +168,10 @@ export function App() {
 
     if (run.scenarioId === '01_update') {
       if (online && tgt && tgt.running_slot !== run.baselineSlot && tgt.meta.state === 'CONFIRMED') {
+        const ver = formatShortVersion(tgt.version);
         markComplete(
           '01_update',
-          `Switched cleanly to Slot ${tgt.running_slot} (v${tgt.version}). Slot ${run.baselineSlot} remains untouched as fallback.`,
+          `Switched cleanly to Slot ${tgt.running_slot} (${ver}). Slot ${run.baselineSlot} remains untouched as fallback.`,
         );
         setActiveRun(null);
       }
@@ -178,10 +180,11 @@ export function App() {
 
     if (run.scenarioId === '03_hang' || run.scenarioId === '04_selftest') {
       if (online && tgt && tgt.meta.rollback_count > run.baselineRollbacks) {
+        const ver = formatShortVersion(tgt.version);
         const msg =
           run.scenarioId === '03_hang'
-            ? `Hardware watchdog reset the stalled OS and restored Slot ${tgt.running_slot} (v${tgt.version}) automatically.`
-            : `Failed app self-test vetoed commit; watchdog restored Slot ${tgt.running_slot} (v${tgt.version}) automatically.`;
+            ? `Hardware watchdog reset the stalled OS and restored Slot ${tgt.running_slot} (${ver}) automatically.`
+            : `Failed app self-test vetoed commit; watchdog restored Slot ${tgt.running_slot} (${ver}) automatically.`;
         markComplete(run.scenarioId, msg);
         setActiveRun(null);
       }
@@ -197,7 +200,8 @@ export function App() {
           tgt.version === run.baselineVersion && tgt.meta.seq === run.baselineSeq &&
           tgt.meta.state === 'CONFIRMED'
         ) {
-          markComplete('05_powercut', `Recovered Slot ${tgt.running_slot} (v${tgt.version}) with the original boot record.`);
+          const ver = formatShortVersion(tgt.version);
+          markComplete('05_powercut', `Recovered Slot ${tgt.running_slot} (${ver}) with the original boot record.`);
         } else {
           setOutcome('05_powercut', { kind: 'danger', text: 'Recovered OS or boot record differs from the pre-cut state.' });
         }
@@ -295,9 +299,13 @@ export function App() {
           title: 'Tampered update',
           detail: 'Signature mismatch',
         });
+        const nextHint =
+          getMinEpoch(state) >= 2
+            ? 'now test Old v1 Downgrade to complete Security.'
+            : 'install v2 in Step 01 to unlock the downgrade check.';
         recordSecurityCheck(
           'forged',
-          'Blocked before disk write — forged Ed25519 signature rejected (HTTP 403).',
+          `1 of 2 blocked (HTTP 403) — ${nextHint}`,
         );
       } else {
         setOutcome('02_security', {
@@ -323,7 +331,7 @@ export function App() {
         });
         recordSecurityCheck(
           'downgrade',
-          'Downgrade blocked — v1.0.0 is below the active security version floor (HTTP 409).',
+          '1 of 2 blocked (HTTP 409) — now test Forged Signature to complete Security.',
         );
       } else {
         setOutcome('02_security', {
@@ -381,13 +389,13 @@ export function App() {
       baselineSlot,
       baselineRollbacks,
       targetSlot,
-      label: 'v3.0.0 (cut at 6 MiB)',
+      label: 'v3 (cut at 14 MiB)',
     });
     try {
       const res = await pushBundle({
         bundle_id: 'v3.0.0',
         reboot: true,
-        cut_power_at_mb: 6,
+        cut_power_at_mb: 14,
       });
       if (!res.ok && state.vm.state !== 'power_cut') {
         setActiveRun(null);
@@ -442,8 +450,14 @@ export function App() {
           onRunSafeUpdate={() => void handleRunSafeUpdate()}
           onRunForgedSig={() => void handleRunForgedSig()}
           onRunDowngrade={() => void handleRunDowngrade()}
-          onRunHang={() => void handleRunFaultRollback('03_hang', 'v2-hang', 'boot stall')}
-          onRunBadCheck={() => void handleRunFaultRollback('04_selftest', 'v2-badcheck', 'broken self-test build')}
+          onRunHang={() => {
+            const bid = getMinEpoch(state) >= 3 ? 'v3-hang' : 'v2-hang';
+            void handleRunFaultRollback('03_hang', bid, 'boot stall');
+          }}
+          onRunBadCheck={() => {
+            const bid = getMinEpoch(state) >= 3 ? 'v3-badcheck' : 'v2-badcheck';
+            void handleRunFaultRollback('04_selftest', bid, 'broken self-test build');
+          }}
           onRunPowerCut={() => void handleRunPowerCut()}
           onColdBoot={() => void handleBoot()}
         />

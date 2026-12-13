@@ -153,15 +153,12 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
     if (!vmOnline() && !vmPowerCut()) {
       return 'Waiting for live QNX virtual machine to come online.';
     }
-    if (props.busy) {
-      return 'Action in progress — wait a moment.';
-    }
     return undefined;
   };
 
   const safeUpdateTooltip = (): string | undefined => {
     if (!safeUpdate().available && !isRunningSelected()) {
-      return 'Both v2.0.0 (A→B) and v3.0.0 (B→A) installed. Click Reset in the top bar to replay from v1.0.0.';
+      return 'Both v2 (A→B) and v3 (B→A) installed. Click Reset in the top bar to replay from v1.';
     }
     return commonDisabledReason();
   };
@@ -170,7 +167,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
     const base = commonDisabledReason();
     if (base) return base;
     if (minEpoch() < 2) {
-      return 'Complete Step 01 first to raise the security version floor above v1.0.0.';
+      return 'Complete Step 01 first to raise the security version floor above v1.';
     }
     return undefined;
   };
@@ -279,7 +276,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                   onClick={props.onRunDowngrade}
                 >
                   {props.securityChecks.downgrade ? <CheckCircle2 size={14} /> : <ShieldCheck size={14} />}
-                  <span>Old v1.0.0 Downgrade</span>
+                  <span>Old v1 Downgrade</span>
                 </button>
               </span>
             </>
@@ -323,17 +320,15 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
 
           {selected().id === '05_powercut' &&
             (vmPowerCut() ? (
-              <span class="cta-tip-wrap" data-tooltip={props.busy ? 'Booting QNX target…' : undefined}>
-                <button
-                  type="button"
-                  class="cta-btn cta-ok"
-                  disabled={props.busy}
-                  onClick={props.onColdBoot}
-                >
-                  <Power size={14} />
-                  <span>Power Back On</span>
-                </button>
-              </span>
+              <button
+                type="button"
+                class="cta-btn cta-ok"
+                disabled={props.busy}
+                onClick={props.onColdBoot}
+              >
+                <Power size={15} />
+                <span>Power Back On</span>
+              </button>
             ) : (
               <span class="cta-tip-wrap" data-tooltip={commonDisabledReason()}>
                 <button
@@ -342,7 +337,7 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
                   disabled={!canLaunchOta()}
                   onClick={props.onRunPowerCut}
                 >
-                  {isRunningSelected() ? <Loader2 size={14} class="spin" /> : <ZapOff size={14} />}
+                  {isRunningSelected() ? <Loader2 size={15} class="spin" /> : <ZapOff size={15} />}
                   <span>
                     {isRunningSelected()
                       ? liveButtonLabel()
@@ -352,17 +347,20 @@ export function ScenarioGuide(props: ScenarioGuideProps) {
               </span>
             ))}
 
-          <Show when={!isRunningSelected() && props.completedIds[selected().id] && nextSpec()}>
-            {(next) => (
-              <button
-                type="button"
-                class="cta-btn cta-next"
-                onClick={() => props.onSelect(next().id)}
-              >
-                <span>Next: {next().tabLabel}</span>
-                <ArrowRight size={14} />
-              </button>
-            )}
+          <Show when={!isRunningSelected() && nextSpec()}>
+            {(next) => {
+              const isDone = () => Boolean(props.completedIds[selected().id]);
+              return (
+                <button
+                  type="button"
+                  class={`cta-btn ${isDone() ? 'cta-next' : 'cta-next-muted'}`}
+                  onClick={() => props.onSelect(next().id)}
+                >
+                  <span>Next: {next().tabLabel}</span>
+                  <ArrowRight size={15} />
+                </button>
+              );
+            }}
           </Show>
         </div>
       </div>

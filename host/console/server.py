@@ -75,15 +75,29 @@ BUNDLE_SPECS = [
     {
         "id": "v2-hang",
         "filename": "update-v2-hang.pxb",
-        "label": "Signed Boot Stall",
-        "description": "Validly signed QNX IFS that stalls in early boot so i6300esb forces hardware reset & rollback.",
+        "label": "Signed Boot Stall (v2)",
+        "description": "Validly signed QNX IFS (epoch 2) that stalls during startup so i6300esb forces hardware reset & rollback.",
+        "category": "fault",
+    },
+    {
+        "id": "v3-hang",
+        "filename": "update-v3-hang.pxb",
+        "label": "Signed Boot Stall (v3)",
+        "description": "Validly signed QNX IFS (epoch 3) that stalls during startup so i6300esb forces hardware reset & rollback.",
         "category": "fault",
     },
     {
         "id": "v2-badcheck",
         "filename": "update-v2-badcheck.pxb",
-        "label": "Failing checks.d Verification Hook",
-        "description": "Full bootable QNX OS whose 50-app-selftest hook fails, causing plexor-verify to veto commit.",
+        "label": "Failing checks.d Hook (v2)",
+        "description": "Full bootable QNX OS (epoch 2) whose 50-app-selftest hook fails, causing plexor-verify to veto commit.",
+        "category": "fault",
+    },
+    {
+        "id": "v3-badcheck",
+        "filename": "update-v3-badcheck.pxb",
+        "label": "Failing checks.d Hook (v3)",
+        "description": "Full bootable QNX OS (epoch 3) whose 50-app-selftest hook fails, causing plexor-verify to veto commit.",
         "category": "fault",
     },
 ]
@@ -606,6 +620,7 @@ class MissionControlController:
         reboot: bool = True,
         tamper: str = "none",
         cut_power_at_mb: int | None = None,
+        pace: bool = True,
     ) -> dict[str, Any]:
         with self._lock:
             if self._vm_state != "running" or self._vm_port is None or not self._agent_reachable:
@@ -709,9 +724,9 @@ class MissionControlController:
         self.broadcast_state()
 
         if cut_power_at_mb is not None:
-            return self._execute_mid_flash_power_cut(port, bytes(data), label, target_slot, cut_power_at_mb)
+            return self._execute_mid_flash_power_cut(port, bytes(data), label, target_slot, cut_power_at_mb, pace=pace)
 
-        return self._execute_standard_push(port, bytes(data), label, target_slot, reboot)
+        return self._execute_standard_push(port, bytes(data), label, target_slot, reboot, pace=pace)
 
     def _execute_mid_flash_power_cut(
         self,
@@ -720,6 +735,7 @@ class MissionControlController:
         label: str,
         target_slot: str,
         cut_mb: int,
+        pace: bool = True,
     ) -> dict[str, Any]:
         cut_bytes = min(len(data) - 4096, 256 + max(1, cut_mb) * 1024 * 1024)
         sock: socket.socket | None = None
@@ -734,14 +750,23 @@ class MissionControlController:
             ).encode("ascii")
             sock.sendall(hdr)
 
+            # Pace real TCP writes in interactive console mode (~1.6s) so users can watch
+            # live QNX bytes_written progress across IFS and ROOT before the SIGKILL power cut.
             sent = 0
             chunk_sz = 65536
+            pace_sec = 1.6 if pace else 0.0
+            t_start = time.monotonic()
             while sent < cut_bytes:
                 end = min(sent + chunk_sz, cut_bytes)
                 sock.sendall(data[sent:end])
                 sent = end
                 with self._lock:
                     self._transfer["bytes_sent"] = sent
+                if pace_sec > 0.0 and sent < cut_bytes:
+                    target_t = t_start + pace_sec * (sent / cut_bytes)
+                    rem = target_t - time.monotonic()
+                    if rem > 0.0:
+                        time.sleep(min(rem, 0.04))
 
             # Wait until QNX plexord confirms sectors are actively written to raw partitions
             target_confirm = max(1024 * 1024, cut_bytes - (768 * 1024))
@@ -825,8 +850,12 @@ class MissionControlController:
         label: str,
         target_slot: str,
         reboot: bool,
+        pace: bool = True,
     ) -> dict[str, Any]:
-        req_path = "/update?reboot=1" if reboot else "/update"
+        # When pacing interactive console updates with reboot, stage first so the UI
+        # visibly holds "Write complete / ready to reboot" briefly before POST /reboot.
+        deferred_reboot = bool(pace and reboot)
+        req_path = "/update" if deferred_reboot else ("/update?reboot=1" if reboot else "/update")
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60.0)
         http_status: int | None = None
         resp_body: dict[str, Any] = {}
@@ -840,6 +869,10 @@ class MissionControlController:
             mv = memoryview(data)
             off = 0
             chunk_sz = 65536
+            # Pace real TCP chunks (~2.4s for ~37 MiB) so interactive users can observe
+            # genuine QNX bytes_written progress; early 403/409 header rejections return immediately.
+            pace_sec = 2.4 if (pace and len(data) > 256 * 1024) else 0.0
+            t_start = time.monotonic()
             try:
                 while off < len(mv):
                     end = min(off + chunk_sz, len(mv))
@@ -847,6 +880,16 @@ class MissionControlController:
                     off = end
                     with self._lock:
                         self._transfer["bytes_sent"] = off
+                    if pace_sec > 0.0 and off < len(mv):
+                        if conn.sock is not None:
+                            rready, _, _ = select.select([conn.sock], [], [], 0.0)
+                            if rready:
+                                # Target already sent an early HTTP 400/403/409 error after the 256B header
+                                break
+                        target_t = t_start + pace_sec * (off / len(mv))
+                        rem = target_t - time.monotonic()
+                        if rem > 0.0:
+                            time.sleep(min(rem, 0.04))
             except (BrokenPipeError, ConnectionResetError):
                 # Expected when plexord rejects early (403/409) after reading 256-byte header
                 pass
@@ -920,7 +963,7 @@ class MissionControlController:
                     }
             line = self._append_serial(f"[CONSOLE] {msg}")
             self._record_event(level, ev_title, ev_detail)
-            if ok and reboot:
+            if ok and reboot and not deferred_reboot:
                 self._reboot_epoch += 1
                 self._awaiting_uefi_banner = True
                 self._vm_state = "booting"
@@ -944,6 +987,44 @@ class MissionControlController:
         self._refresh_disk_meta()
         self._broadcast("serial", {"line": line})
         self.broadcast_state()
+
+        if ok and deferred_reboot:
+            time.sleep(0.85)
+            try:
+                rconn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+                try:
+                    rconn.request("POST", "/reboot", headers={"Connection": "close"})
+                    rresp = rconn.getresponse()
+                    rresp.read()
+                finally:
+                    rconn.close()
+            except Exception as exc:
+                return {"ok": False, "error": f"Staged Slot {staged_slot}, but reboot failed: {exc}"}
+
+            with self._lock:
+                self._reboot_epoch += 1
+                self._awaiting_uefi_banner = True
+                self._vm_state = "booting"
+                self._agent_reachable = False
+                self._target_status = None
+                self._hang_event_logged = False
+                self._meta_recovery_logged = False
+                self._trial_committed = False
+                self._self_test_event_id = None
+                self._last_boot_reason = "ota_trial"
+                bp_fresh = self._fresh_boot_pipeline("ovmf")
+                bp_fresh["booting_slot"] = staged_slot
+                bp_fresh["boot_mode"] = "TRIAL"
+                self._boot_pipeline = bp_fresh
+                rline = self._append_serial(f"[CONSOLE] Rebooting into staged Slot {staged_slot} via POST /reboot")
+                self._record_event(
+                    "info",
+                    f"Rebooting into Slot {staged_slot}",
+                    f"Bootloader tries Slot {staged_slot} once under hardware watchdog",
+                )
+            self._broadcast("serial", {"line": rline})
+            self.broadcast_state()
+
         return {
             "ok": ok,
             "http_status": http_status,
@@ -1320,7 +1401,7 @@ class MissionControlController:
                 last_broadcast_sig = sig
                 self._broadcast("state", snap)
 
-            interval = 0.08 if ota_pushing else (0.15 if vm_state_before == "booting" else 0.45)
+            interval = 0.05 if ota_pushing else (0.12 if vm_state_before == "booting" else 0.45)
             self._poll_wake.wait(timeout=interval)
             self._poll_wake.clear()
 
@@ -1469,6 +1550,7 @@ def make_handler(ctrl: MissionControlController) -> type[BaseHTTPRequestHandler]
                             if body.get("cut_power_at_mb") is not None
                             else None
                         ),
+                        pace=bool(body.get("pace", True)),
                     )
                     self._send_json(200, res)
                     return
@@ -1500,6 +1582,11 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=3000)
     ap.add_argument("--no-autostart", action="store_true", help="Do not auto-boot QEMU on server start")
     args = ap.parse_args()
+
+    global WORK_DISK, WORK_VARS
+    if args.port != 3000:
+        WORK_DISK = os.path.join(BUILD, f"console-work-{args.port}.img")
+        WORK_VARS = WORK_DISK + ".ovmf_vars.fd"
 
     ctrl = MissionControlController()
     atexit.register(ctrl.shutdown)

@@ -51,6 +51,13 @@ export function HeaderBar(props: HeaderBarProps) {
       </div>
 
       <div class="mast-right">
+        <span
+          class="mast-target mono"
+          title="Reference target emulated locally on QEMU Q35 with OVMF UEFI and Intel i6300esb PCI watchdog"
+        >
+          QEMU Q35 · OVMF · i6300esb
+        </span>
+
         <div class="mast-status" title="Live QEMU QNX target state">
           <span class={`sig-dot dot-${statusInfo().tone}`} />
           <span>{statusInfo().label}</span>
@@ -72,7 +79,7 @@ export function HeaderBar(props: HeaderBarProps) {
           class="mast-btn"
           disabled={props.busy}
           onClick={props.onResetDisk}
-          title="Restore clean v1.0.0 baseline disk and cold-boot Slot A"
+          title="Restore clean v1 baseline disk and cold-boot Slot A"
         >
           <RotateCcw size={13} />
           <span>Reset</span>
